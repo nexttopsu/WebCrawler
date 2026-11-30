@@ -10,7 +10,7 @@ let app: H3
 beforeAll(() => {
   initDatabase({ file: ':memory:' })
   app = createApp({
-    config: { ...loadConfig({}), logLevel: 'error', debugDatabaseFile: ':memory:' },
+    config: { ...loadConfig({}), logLevel: 'error' },
     logger: createLogger('error'),
   })
 })
@@ -53,7 +53,7 @@ describe('GET /api/system/info', () => {
     expect(body.success).toBe(true)
     expect(body.data.name).toBe('WebCrawler')
     expect(body.data.runtime.node).toBe(process.version)
-    expect(body.data.database.schemaVersion).toBe(8)
+    expect(body.data.database.schemaVersion).toBe(9)
     expect(body.data.database.models).toHaveLength(12)
     expect(body.data.packages.map((item: { name: string }) => item.name)).toEqual([
       'shared',

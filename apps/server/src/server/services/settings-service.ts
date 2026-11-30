@@ -590,6 +590,7 @@ export function buildSettingsDto(config: AppConfig): SystemSettingsDto {
       node: process.version,
       platform: `${process.platform}/${process.arch}`,
       databaseFile: context.file,
+      databaseFileSource: config.databaseFileSource,
       schemaVersion: context.migrations.at(-1)?.id ?? 0,
       uptimeSeconds: Math.round(process.uptime()),
       systemTimeZone: systemTimeZone(),

@@ -42,6 +42,8 @@ export interface SystemSettingReadonlyDto {
   node: string
   platform: string
   databaseFile: string
+  /** databaseFile 的来源：env 覆盖时界面禁用切换 */
+  databaseFileSource: 'env' | 'pointer' | 'default'
   schemaVersion: number
   uptimeSeconds: number
   /** 系统时区（未显式配置时的时间表默认时区） */

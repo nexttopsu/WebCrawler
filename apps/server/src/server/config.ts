@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+import { getDataDir, resolveDatabaseFile, type DatabaseFileSource } from './lib/database-registry.js'
 
 export const APP_NAME = 'WebCrawler'
 export const APP_VERSION = '0.8.0'
@@ -14,12 +15,8 @@ export interface AppConfig {
   port: number
   /** SQLite 文件路径，支持相对路径（相对进程工作目录） */
   databaseFile: string
-  /**
-   * 调试数据专用库的文件路径。
-   *
-   * 与业务库分开：调试数据可以随时整库删除重建，不影响站点 / 任务 / 文章。
-   */
-  debugDatabaseFile: string
+  /** databaseFile 的来源，用于界面提示环境变量覆盖 */
+  databaseFileSource: DatabaseFileSource
   /**
    * 捕获浏览器的用户数据目录（Chromium profile）。
    *
@@ -111,17 +108,17 @@ function parsePositiveInt(
  * 从环境变量读取配置。所有字段都有默认值，本地开发零配置即可启动。
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const database = resolveDatabaseFile(env)
   return {
     name: APP_NAME,
     version: APP_VERSION,
     env: parseEnv(env.NODE_ENV),
     host: env.HOST?.trim() || DEFAULT_HOST,
     port: parsePort(env.PORT),
-    databaseFile: env.DATABASE_FILE?.trim() || resolve(process.cwd(), 'data', 'webcrawler.db'),
-    debugDatabaseFile:
-      env.DEBUG_DATABASE_FILE?.trim() || resolve(process.cwd(), 'data', 'debug.db'),
+    databaseFile: database.file,
+    databaseFileSource: database.source,
     debugCaptureProfileDir:
-      env.DEBUG_CAPTURE_PROFILE_DIR?.trim() || resolve(process.cwd(), 'data', 'capture-profile'),
+      env.DEBUG_CAPTURE_PROFILE_DIR?.trim() || resolve(getDataDir(env), 'capture-profile'),
     corsOrigins: parseOrigins(env.CORS_ORIGIN),
     logLevel: parseLogLevel(env.LOG_LEVEL),
     allowPrivateNetwork: parseBoolean(env.ALLOW_PRIVATE_NETWORK),

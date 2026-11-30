@@ -1,18 +1,11 @@
 import { z } from 'zod'
-import {
-  ensureDebugDatabase,
-  getDebugDatabase,
-  isDebugDatabaseInitialized,
-  lastDebugDatabaseFile,
-  type Database,
-} from '../../database/index.js'
+import { getDatabaseContext, type Database } from '../../database/index.js'
 import type {
   DebugContentType,
   DebugSampleDetailDto,
   DebugSampleDto,
   PaginatedData,
 } from '../../shared/index.js'
-import { loadConfig } from '../config.js'
 import { ConflictError, NotFoundError, ValidationError } from '../errors.js'
 import { keywordField, likePattern, paginationFields, runRawList, toPage } from '../lib/query.js'
 
@@ -207,24 +200,13 @@ function buildConditions(query: {
 }
 
 /**
- * 取调试库连接，必要时就地创建。
+ * 调试样本表已并入业务库，直接用主连接。
  *
- * 正常启动由 `createApp` 建库；这里兜住两种「运行中库不见了」的情况：
- * 连接被提前关闭（测试 teardown、脚本里 `closeDatabase()`），或运行前把
- * `data/debug.db` 删了。此时按上次用的路径（没有则读配置）重新建库建表，
- * 避免调试数据接口 500、采集命中静默失效。
+ * 独立 debug.db 的自愈逻辑一并移除：主库在进程启动时必然完成初始化，
+ * 测试也统一用 `initDatabase(':memory:')`，不存在「库被提前关掉」的中间态。
  */
 function db(): Database {
-  if (isDebugDatabaseInitialized()) return getDebugDatabase()
-
-  // 优先按上次用过的路径重建：测试注入的 `:memory:` 也能原样复用
-  const known = lastDebugDatabaseFile()
-  if (known) return ensureDebugDatabase(known).db
-
-  const config = loadConfig()
-  // 测试环境不自动落盘：没初始化就用内存库，避免在仓库里留下 data/debug.db
-  if (config.env === 'test') return ensureDebugDatabase(':memory:').db
-  return ensureDebugDatabase(config.debugDatabaseFile).db
+  return getDatabaseContext().db
 }
 
 /* -------------------------------------------------------------------------- */

@@ -186,9 +186,9 @@ pnpm --filter @webcrawler/core demo:crawl
 | --- | --- | --- |
 | `HOST` | `127.0.0.1` | 监听地址 |
 | `PORT` | `3000` | 监听端口 |
-| `DATABASE_FILE` | `<cwd>/data/webcrawler.db` | SQLite 文件，父目录自动创建 |
-| `DEBUG_DATABASE_FILE` | `<cwd>/data/debug.db` | **调试数据独立库**：按网址存档响应原文，采集 / 测试命中即直接返回，不访问目标站点；启动时缺失会自动建库建表（该文件不入库） |
-| `DEBUG_CAPTURE_PROFILE_DIR` | `<cwd>/data/capture-profile` | 捕获浏览器的 Chromium 用户目录（登录态 / Cookie 持久化），删掉即回到干净浏览器 |
+| `DATABASE_FILE` | `<项目根>/database/webcrawler.db` | SQLite 文件，父目录自动创建 |
+| `WEBCRAWLER_DATA_DIR` | `<项目根>/database` | 数据库目录。目录内所有 `.db` / `.sqlite` 文件都会出现在设置页的库列表中；`current.txt` 保存当前选中的文件名 |
+| `DEBUG_CAPTURE_PROFILE_DIR` | `<项目根>/database/capture-profile` | 捕获浏览器的 Chromium 用户目录（登录态 / Cookie 持久化），删掉即回到干净浏览器 |
 | `CORS_ORIGIN` | `*` | `*` 或逗号分隔来源白名单 |
 | `LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
 | `NODE_ENV` | `development` | `production` 时隐藏 500 的原始错误信息 |
@@ -200,6 +200,20 @@ pnpm --filter @webcrawler/core demo:crawl
 | `SCHEDULER_ENABLED` | `true` | 是否启动定时任务调度器（`false` 时任务仍可手动创建） |
 | `PROXY_TEST_URL` | `https://www.example.com` | 代理连通性测试的默认目标地址 |
 | `VITE_API_BASE_URL` | `/api` | 前端接口前缀 |
+
+### 数据库文件切换
+
+数据目录固定为**项目根目录下的 `database/`**（与启动命令的工作目录无关，方便直接用 SQLite 工具打开修改）。服务启动时按以下优先级决定使用哪个 SQLite 文件：
+
+1. `DATABASE_FILE` 环境变量（最高；设置后界面不允许切换）；
+2. `database/current.txt` 中记录的文件名；
+3. 默认 `database/webcrawler.db`。
+
+`database/current.txt` 只存文件名（例如 `backup.db`），不存路径。指针缺失、内容损坏或指向的文件不存在时，会自动回退到默认库 `webcrawler.db`。数据目录中所有 `.db` / `.sqlite` / `.sqlite3` 文件都会出现在「系统设置 → 数据库文件」列表中；选择后服务端原子更新指针文件并重启生效。若正在采集、调度触发中或正在捕获调试数据，切换请求会返回 409。
+
+设置页也支持直接新建数据库：输入名称后创建一个带完整表结构（含全部迁移）的空库，它会出现在列表中，选中并重启即可使用。新建不影响当前正在使用的库。
+
+生产环境由外部进程管理器（systemd / pm2 / Docker restart policy）负责在优雅退出后重新拉起服务；本地开发不会自动退出，界面会提示手动重启。切换前建议先备份目标库（WAL 模式下需同时复制 `.db` / `.db-wal` / `.db-shm`）。
 
 ## API 约定
 
@@ -530,11 +544,12 @@ running ──▶ cancelled
 
 ### 调试数据（离线复现）
 
-「调试数据」是**按网址存档的响应原文**，存在独立的 `data/debug.db`（`debug_sample` 表，字段：`url` / `raw` / `statusCode` / `contentType` / `note` / `enabled` / `hitCount`），和业务库完全分开——随时可以整库删掉重建，不影响站点、任务与文章。
+「调试数据」是**按网址存档的响应原文**，存在当前业务库的 `debug_sample` 表（字段：`url` / `raw` / `statusCode` / `contentType` / `note` / `overridable` / `hitCount`）。调试数据随库走：切换数据库时样本一起切换，不会出现业务是新库、调试样本还在旧库的情况。
 
 - **匹配规则**：采集任务与规则测试器在发请求前先查这里，网址**完全相等**（含协议与查询参数）且记录为「启用」时，直接把 `raw` 交给解析管道，不发任何网络请求；浏览器模式下也不会启动浏览器（测试器与规则试抓会提前跳过 launch）。
-- **不用手工建库**：服务启动时检查 `data/debug.db`，文件或父目录缺失就自动创建 `debug_sample` 表与索引；运行中连接被关闭（测试 teardown、脚本里 `closeDatabase()`）或库文件被删掉，下一次读写会按原路径重建，接口不会 500、命中也不会静默失效。
-- **不入库**：`.gitignore` 已忽略 `*.db` / `*.db-shm` / `*.db-wal`（`data/`、`tmp/` 同样忽略），业务库与调试库都只留在本机，仓库里不放任何数据库文件。
+- **不用手工建表**：`debug_sample` 由迁移 009 在业务库内自动创建；新建空库首次启动即可用。
+- **字段兼容**：旧独立库中的 `enabled` 列已统一为 `overridable`（默认允许覆盖）；旧 `database/debug.db.bak` 不再使用，可以直接删除。
+- **不入库**：`.gitignore` 已忽略 `*.db` / `*.db-shm` / `*.db-wal`（`database/`、`tmp/` 同样忽略），数据库文件只留在本机，仓库里不放任何数据库文件。
 - **命中可观测**：命中后累加 `hitCount` 并记录 `lastHitAt`；测试器返回结果里的 `debug: true` 与「使用调试数据（未发网络请求）」提示都来自同一个判定。
 - **列表不返回 raw**：原文常常几百 KB，列表接口只给 `rawSize`（字节数）；查看 / 编辑时单独取详情。
 - **管理方式**：左侧「调试数据」页支持关键词（网址 / 备注）、类型（HTML / JSON）、启停筛选；新增 / 编辑（含状态码、原文类型、备注、启停）、查看原文并复制、单条删除、勾选批量删除与**按当前筛选条件批量删除**（与日志中心同一套语义：无条件的清空被拒绝）。
@@ -553,7 +568,7 @@ running ──▶ cancelled
 - 同一个网址再次访问时**覆盖 raw**（不报 409），已有备注、启停状态与命中次数保留；
 - 编码按响应头 + HTML `meta` 嗅探（request-pack `detectCharset`），GBK 站点不会存成乱码；
 - PDF / 图片等二进制、空响应、超过 20 MB 的响应直接跳过；单次会话最多写入 1000 条；
-- 用户目录 `data/capture-profile` 持久化 Cookie 与登录态：抓需要登录的页面时，先在窗口里正常登录一次；
+- 用户目录 `database/capture-profile` 持久化 Cookie 与登录态：抓需要登录的页面时，先在窗口里正常登录一次；
 - 关掉浏览器窗口即视为停止（后端监听 context close），也可以点「停止浏览器」；
 - 同一时刻只允许一个捕获会话，重复启动返回 409，不会顶掉用户正在用的窗口。
 
@@ -655,7 +670,7 @@ pnpm --filter @webcrawler/server start        # 或 node apps/server/dist/server
 
 - `node:sqlite` 在 Node 22 仍为实验特性，启动会打印 `ExperimentalWarning`，不影响功能。
 - 浏览器模式需要先执行 `npx playwright install chromium`；未安装时返回 `BROWSER_ERROR` 并给出提示。
-- 捕获浏览器在**后端所在机器**上开窗口：后端跑在远程服务器 / Windows 服务（Session 0）时看不到界面，这时可勾选「无头模式」只加载起始网址；同一份用户目录同时只能被一个 Chromium 占用，异常退出后若提示目录被锁，删掉 `data/capture-profile` 即可。
+- 捕获浏览器在**后端所在机器**上开窗口：后端跑在远程服务器 / Windows 服务（Session 0）时看不到界面，这时可勾选「无头模式」只加载起始网址；同一份用户目录同时只能被一个 Chromium 占用，异常退出后若提示目录被锁，删掉 `database/capture-profile` 即可。
 - 捕获只覆盖主文档（+ 可选接口 JSON），iframe 内容与图片 / 字体不入库；单次会话上限 1000 条，超出后只统计不再写入。
 - 分页器支持 `none` / `query` / `path` 的实际多页执行；`next`（跟随「下一页」链接）与 `cursor` 会明确抛 `PaginationError`，保存时即报错，不假装支持。规则测试器仍只抓入口页。
 - 规则版本目前是「全量快照」，未做增量 diff；版本数量随配置修改线性增长，清理策略留待后续。

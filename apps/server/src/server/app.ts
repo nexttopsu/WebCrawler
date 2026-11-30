@@ -1,5 +1,4 @@
 import { H3, setHeader } from 'h3'
-import { initDebugDatabase } from '../database/index.js'
 import { createPluginRegistry, type PluginRegistry } from '../plugin-system/index.js'
 import { createRequestClient, type RequestClient } from '../request/index.js'
 import { createAppRuntime, type AppRuntime } from './app-runtime.js'
@@ -12,6 +11,7 @@ import { createErrorHandler } from './middleware/error-handler.js'
 import { createRequestLogger } from './middleware/request-logger.js'
 import { healthRoutes } from './routes/health.js'
 import { systemRoutes } from './routes/system.js'
+import { databaseRoutes } from './routes/database.js'
 import { siteRoutes } from './routes/sites.js'
 import { categoryRoutes } from './routes/categories.js'
 import { ruleRoutes } from './routes/rules.js'
@@ -77,10 +77,6 @@ export function createApp(options: CreateAppOptions = {}): H3 {
 
   const app = new H3({ debug: !isProduction })
 
-  // 调试数据是独立库（默认 data/debug.db）：这里只负责打开连接与建表，
-  // 采集 / 测试命中与否由引擎通过 debug-data-service 查询。
-  initDebugDatabase(config.debugDatabaseFile)
-
   app.use(createErrorHandler(logger, isProduction))
   app.use(createRequestLogger(logger))
   app.use(createCorsMiddleware(config.corsOrigins))
@@ -110,6 +106,7 @@ export function createApp(options: CreateAppOptions = {}): H3 {
   const routes: ApiRoute[] = [
     ...healthRoutes(config),
     ...systemRoutes(config, registry),
+    ...databaseRoutes(serviceDeps),
     // 对外开放的只读接口：独立前缀，全部是 GET
     ...openRoutes(),
     ...siteRoutes(serviceDeps),

@@ -32,6 +32,38 @@ export interface SystemInfoPayload {
   }
 }
 
+/** 数据目录中的一个 SQLite 库文件。 */
+export interface DatabaseFileDto {
+  name: string
+  file: string
+  size: number
+  modifiedAt: string
+  selected: boolean
+}
+
+/** `/api/system/databases` 返回载荷。 */
+export interface DatabaseListPayload {
+  files: DatabaseFileDto[]
+  selectedName: string | null
+  source: 'env' | 'pointer' | 'default'
+  locked: boolean
+}
+
+/** `/api/system/databases/create` 返回载荷。 */
+export interface DatabaseCreatePayload {
+  name: string
+  file: string
+  created: true
+}
+
+/** `/api/system/databases/select` 返回载荷。 */
+export interface DatabaseSelectPayload {
+  name: string
+  changed: boolean
+  restartRequired: boolean
+  restartScheduled: boolean
+}
+
 /** 服务端 `/api/health` 的返回载荷。 */
 export interface HealthPayload {
   status: 'ok'

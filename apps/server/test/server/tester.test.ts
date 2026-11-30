@@ -99,7 +99,7 @@ describe('SSRF 防护', () => {
     // 复用同一个数据库，只换一个「严格 SSRF」的应用实例，
     // 避免反复 init/close 数据库影响同一文件中的其它用例。
     const strictApp = createApp({
-      config: { ...loadConfig({}), logLevel: 'error', allowPrivateNetwork: false, debugDatabaseFile: ':memory:' },
+      config: { ...loadConfig({}), logLevel: 'error', allowPrivateNetwork: false },
       logger: createLogger('error'),
     })
 
@@ -442,7 +442,7 @@ describe('测试器：全流程插件', () => {
   beforeAll(() => {
     // 注入注册表时由测试自己决定注册什么：createApp 不会自动注册内置插件
     pluginApp = createApp({
-      config: { ...loadConfig({}), logLevel: 'error', allowPrivateNetwork: true, proxySecretKey: 'test-secret-key-0123456789', debugDatabaseFile: ':memory:' },
+      config: { ...loadConfig({}), logLevel: 'error', allowPrivateNetwork: true, proxySecretKey: 'test-secret-key-0123456789' },
       logger: createLogger('error'),
       plugins: registry,
     })

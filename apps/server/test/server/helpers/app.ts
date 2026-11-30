@@ -30,8 +30,7 @@ export function startTestApp(options: TestAppOptions = {}): H3 {
     config: {
       ...loadConfig({}),
       logLevel: 'error',
-      // 调试数据用独立内存库：测试不会在仓库里留下 data/debug.db
-      debugDatabaseFile: ':memory:',
+      // 调试样本表已并入内存主库：测试不会在仓库里留下任何 .db 文件
       allowPrivateNetwork: options.allowPrivateNetwork ?? false,
       proxySecretKey:
         options.proxySecretKey === undefined ? 'test-secret-key-0123456789' : options.proxySecretKey,

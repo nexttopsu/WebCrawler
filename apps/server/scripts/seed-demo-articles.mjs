@@ -11,12 +11,24 @@
  *   - 文章链接以 https://demo.local/ 开头
  * 真实采集的站点/栏目/文章一条都不会被删改。
  */
+import { existsSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+/** 项目根目录：从脚本位置向上找 workspace 标记，数据统一放在根目录 database/ */
+function findProjectRoot() {
+  let dir = dirname(fileURLToPath(import.meta.url))
+  for (;;) {
+    if (existsSync(resolve(dir, 'pnpm-workspace.yaml'))) return dir
+    const parent = dirname(dir)
+    if (parent === dir) return process.cwd()
+    dir = parent
+  }
+}
+
 const CLEAN_ONLY = process.argv.includes('--clean')
-const DB_PATH = process.env.DB_PATH ?? resolve(dirname(fileURLToPath(import.meta.url)), '../data/webcrawler.db')
+const DB_PATH = process.env.DB_PATH ?? resolve(findProjectRoot(), 'database', 'webcrawler.db')
 
 const DEMO_DOMAIN = 'demo.local'
 const DEMO_URL_PREFIX = `https://${DEMO_DOMAIN}/`

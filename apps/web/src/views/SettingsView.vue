@@ -6,7 +6,7 @@
  * 前端不维护第二份键名清单，避免「界面能改但服务端不认」。
  * 只有真正改动过的项才会进入 PATCH，减少无意义写入。
  */
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Check, RotateCcw, Save } from '@lucide/vue'
 import type {
@@ -17,6 +17,8 @@ import type {
   SystemSettingsDto,
 } from '@webcrawler/shared'
 import { fetchSettings, updateSettings } from '@/api/settings'
+import { createDatabase, fetchDatabases, selectDatabase } from '@/api/system'
+import type { DatabaseListPayload } from '@/api/types'
 import { listProxies } from '@/api/proxies'
 import { errorMessage } from '@/api/client'
 import { useAsyncState } from '@/composables/useAsyncState'
@@ -25,6 +27,7 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import LoadingState from '@/components/common/LoadingState.vue'
 import ErrorState from '@/components/common/ErrorState.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 
 const app = useAppStore()
 
@@ -67,6 +70,26 @@ const EFFECT_TONE: Record<SettingEffect, string> = {
 }
 
 const settings = useAsyncState<SystemSettingsDto>(() => fetchSettings())
+const databases = useAsyncState<DatabaseListPayload>(() => fetchDatabases())
+
+const selectedDb = ref('')
+const dbConfirmVisible = ref(false)
+const dbSwitching = ref(false)
+const newDbName = ref('')
+const dbCreating = ref(false)
+
+watch(
+  () => databases.data.value,
+  (data) => {
+    if (data) selectedDb.value = data.selectedName ?? ''
+  },
+  { immediate: true },
+)
+
+const dbLocked = computed(() => databases.data.value?.locked ?? false)
+const dbUnchanged = computed(
+  () => !selectedDb.value || selectedDb.value === databases.data.value?.selectedName,
+)
 
 const form = reactive<Record<string, string | number | boolean | null>>({})
 const original = ref<Record<string, string | number | boolean | null>>({})
@@ -182,6 +205,58 @@ async function loadProxies(): Promise<void> {
   }
 }
 
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+/** 新建库：自动补 .db 后缀；创建后刷新列表并预选新库，切换仍需用户确认。 */
+async function createDb(): Promise<void> {
+  let name = newDbName.value.trim()
+  if (!name) {
+    ElMessage.warning('请输入数据库名称')
+    return
+  }
+  if (!/\.(db|sqlite|sqlite3)$/i.test(name)) name += '.db'
+
+  dbCreating.value = true
+  try {
+    const result = await createDatabase(name)
+    newDbName.value = ''
+    await databases.run()
+    await nextTick()
+    selectedDb.value = result.name
+    ElMessage.success(`已创建 ${result.name}，确认切换并重启后生效`)
+  } catch (error) {
+    ElMessage.error(errorMessage(error))
+  } finally {
+    dbCreating.value = false
+  }
+}
+
+async function confirmDatabaseSwitch(): Promise<void> {
+  if (!selectedDb.value || dbUnchanged.value) return
+  dbSwitching.value = true
+  try {
+    const result = await selectDatabase(selectedDb.value)
+    if (!result.changed) {
+      ElMessage.info('已经是当前数据库')
+    } else if (result.restartScheduled) {
+      ElMessage.success('已切换数据库，服务正在重启，页面稍后自动刷新')
+      setTimeout(() => window.location.reload(), 2500)
+    } else {
+      ElMessage.warning('指针已保存，请手动重启服务端后生效')
+      await Promise.all([databases.run(), settings.run()])
+    }
+    dbConfirmVisible.value = false
+  } catch (error) {
+    ElMessage.error(errorMessage(error))
+  } finally {
+    dbSwitching.value = false
+  }
+}
+
 function formatUptime(seconds: number): string {
   if (seconds < 60) return `${seconds} 秒`
   const minutes = Math.floor(seconds / 60)
@@ -192,6 +267,7 @@ function formatUptime(seconds: number): string {
 }
 
 void loadProxies()
+void databases.run()
 </script>
 
 <template>
@@ -241,6 +317,63 @@ void loadProxies()
           <dt>代理密钥</dt>
           <dd>{{ readonly.proxySecretConfigured ? '已配置' : '未配置（使用内置密钥）' }}</dd>
         </dl>
+      </section>
+
+      <!-- 数据库文件 -->
+      <section v-if="databases.data.value" class="wb-card database-card">
+        <div class="readonly-card__head">
+          <h2 class="section-title">数据库文件</h2>
+          <span class="readonly-card__meta">数据目录中的 .db / .sqlite 文件</span>
+        </div>
+        
+        <div class="database-actions">
+            <div class="database-create">
+                <el-input
+                    v-model="newDbName"
+                    placeholder="新数据库名称，如 archive.db"
+                    style="width: 260px"
+                    :disabled="dbLocked || dbCreating"
+                    @keyup.enter="createDb"
+                />
+                <el-button :loading="dbCreating" :disabled="dbLocked || dbCreating" style="width:120px;" @click="createDb">
+                    新建数据库
+                </el-button>
+            </div>
+            <div class="database-switch">
+                <el-select
+                    v-model="selectedDb"
+                    :disabled="dbLocked || dbSwitching"
+                    placeholder="选择数据库"
+                    style="width: 320px"
+                >
+                    <el-option
+                    v-for="file in databases.data.value.files"
+                    :key="file.name"
+                    :label="file.name"
+                    :value="file.name"
+                    >
+                    <span>{{ file.name }}</span>
+                    <span class="wb-muted"> · {{ formatSize(file.size) }}</span>
+                    </el-option>
+                </el-select>
+                <el-button
+                    type="primary"
+                    :disabled="dbLocked || dbUnchanged || dbSwitching"
+                    @click="dbConfirmVisible = true"
+                    style="width:120px;"
+                >
+                    切换数据库
+                </el-button>
+                <span v-if="dbLocked" class="wb-muted">
+                    当前由 DATABASE_FILE 环境变量指定，无法在界面切换
+                </span>
+            </div>
+        </div>
+        
+        <p class="db-note wb-muted">
+          新建的库会带上完整表结构，创建后可在列表中选择；切换只写入指针文件，服务重启后生效。
+          正在采集、调度或捕获调试数据时无法切换。
+        </p>
       </section>
 
       <!-- 设置分组 -->
@@ -337,6 +470,18 @@ void loadProxies()
         这里只能选择默认代理，不会返回任何密码明文。
       </p>
     </template>
+
+    <ConfirmDialog
+      v-model="dbConfirmVisible"
+      title="切换数据库"
+      confirm-text="切换数据库"
+      :loading="dbSwitching"
+      @confirm="confirmDatabaseSwitch"
+    >
+      <p class="wb-secondary">将当前数据库切换为：</p>
+      <p class="db-target wb-mono">{{ selectedDb }}</p>
+      <p class="wb-secondary">指针文件会立即更新，服务重启后新库才会生效。</p>
+    </ConfirmDialog>
   </div>
 </template>
 
@@ -407,6 +552,38 @@ void loadProxies()
 
 .readonly-grid dt:nth-of-type(5) + dd {
   grid-column: 2 / -1;
+}
+
+.database-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.database-actions {
+    display: flex;
+    gap: 30px;
+}
+.database-create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.db-note {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.db-target {
+  font-size: 13px;
+  font-weight: 500;
+  word-break: break-all;
 }
 
 .setting-list {

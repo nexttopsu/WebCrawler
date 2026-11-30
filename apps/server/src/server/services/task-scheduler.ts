@@ -29,6 +29,11 @@ export class TaskScheduler {
     return this.jobs.size
   }
 
+  /** 已进入触发流程但尚未结束的调度数量，供数据库切换前判定忙碌。 */
+  get inFlight(): number {
+    return this.firing.size
+  }
+
   /** 注册全部启用的定时任务，返回注册数量。 */
   start(): number {
     this.started = true
