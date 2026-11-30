@@ -291,10 +291,19 @@ export class TaskExecutor {
       updatedAt: new Date().toISOString(),
     }
     const completedCategories = new Set(checkpoint.completedCategoryIds)
-    const processed = new Set(checkpoint.processedUrls.map((url) => normalizeArticleUrl(url)))
-    // 只用于「本轮发现」计数，不复用断点：否则恢复后总数会变小，
-    // 进度条会出现「越跑越少」的观感；断点内已处理的链接统一计入 skipped。
-    const seen = new Set<string>()
+    const previouslyProcessed = new Set(
+      checkpoint.processedUrls.map((url) => normalizeArticleUrl(url)),
+    )
+    const processed = new Set(previouslyProcessed)
+    // 断点里已处理过的链接在本轮重新发现时不能再计入 total：
+    // stats.total 是接着上一轮累计的，重复计数会让恢复后的进度条永远到不了 100%。
+    const seen = new Set(previouslyProcessed)
+    if (previouslyProcessed.size > 0) {
+      // 恢复执行：上一轮已为「当时发现的全部链接」计过 total。本轮会从断点页
+      // 重新抓取，只有新发现的链接才能继续累加。processed（成功/跳过）+ failed
+      // 正好是上一轮已计数的部分；重试会先把计数清零，这里按断点重建。
+      stats.total = previouslyProcessed.size + stats.failed
+    }
 
     transitionTask(taskId, CrawlTaskStatus.RUNNING, {
       startedAt: row.startedAt ?? new Date().toISOString(),
@@ -378,12 +387,18 @@ export class TaskExecutor {
         taskType === CrawlTaskType.LIST ||
         (taskType !== CrawlTaskType.DETAIL && snapshot.options.collectScope === CollectScope.LIST)
       if (listOnly) {
-        await this.runListStage({ taskId, snapshot, targets, engine, options, stats, checkpoint, seen, processed, completedCategories, signal, aborted, limiter, flush, errors, loggerOf: (category) => this.createCrawlLogger(taskId, snapshot.siteId, category.categoryId) })
+        await this.runListStage({ taskId, snapshot, targets, engine, options, stats, checkpoint, seen, processed, completedCategories, signal, aborted, paused, limiter, flush, errors, loggerOf: (category) => this.createCrawlLogger(taskId, snapshot.siteId, category.categoryId) })
       } else if (taskType === CrawlTaskType.DETAIL) {
-        await this.runDetailStage({ taskId, snapshot, targets, engine, options, stats, checkpoint, processed, completedCategories, signal, aborted, limiter, flush, errors, loggerOf: (category) => this.createCrawlLogger(taskId, snapshot.siteId, category.categoryId) })
+        await this.runDetailStage({ taskId, snapshot, targets, engine, options, stats, checkpoint, processed, completedCategories, signal, aborted, paused, limiter, flush, errors, loggerOf: (category) => this.createCrawlLogger(taskId, snapshot.siteId, category.categoryId) })
       } else {
+        // 暂停是「中途退出」而不是「该栏目做完」：中断时不能把栏目写进断点，
+        // 否则恢复后会被 completedCategories 直接跳过，表现为「继续没反应」。
+        let interrupted = false
         for (const target of targets) {
-        if (aborted() || paused()) break
+        if (aborted() || paused()) {
+          interrupted = true
+          break
+        }
         const { category } = target
         if (completedCategories.has(category.categoryId)) continue
 
@@ -430,7 +445,10 @@ export class TaskExecutor {
         let categoryFailed = false
         const startPage = target.urls.length > 0 ? 1 : Math.max(1, checkpoint.page || 1)
         for (let pageIndex = startPage - 1; pageIndex < pageCount; pageIndex += 1) {
-          if (aborted() || paused()) break
+          if (aborted() || paused()) {
+            interrupted = true
+            break
+          }
           const pageUrl = pageUrls[pageIndex]!
           stats.currentPage = pageIndex + 1
           checkpoint.page = pageIndex + 1
@@ -488,10 +506,14 @@ export class TaskExecutor {
           }
 
           for (const link of links) {
-            if (aborted() || paused()) break
+            if (aborted() || paused()) {
+              interrupted = true
+              break
+            }
             const normalized = normalizeArticleUrl(link.url)
             if (processed.has(normalized)) {
-              // 断点里已经处理过：恢复后不再重复请求，但要让统计能看出来
+              // 断点里已处理过：本轮不再请求，记为跳过。total 在恢复时已按
+              // 断点重建，这里不会让「成功 + 跳过」超过总数。
               stats.skipped += 1
               checkpoint.lastUrl = normalized
               flush(false)
@@ -535,13 +557,15 @@ export class TaskExecutor {
           }
 
           flush(true)
+          if (interrupted) break
         }
 
-        if (!categoryFailed) {
+        if (!categoryFailed && !interrupted) {
           completedCategories.add(category.categoryId)
           checkpoint.page = 0
         }
         flush(true)
+        if (interrupted) break
       }
       }
     } finally {
@@ -740,15 +764,20 @@ export class TaskExecutor {
     completedCategories: Set<number>
     signal: AbortSignal
     aborted: () => boolean
+    paused: () => boolean
     limiter: IntervalLimiter
     flush: (force: boolean) => void
     errors: string[]
     loggerOf: (category: TaskCategorySnapshot) => CrawlLogger
   }): Promise<void> {
     const { taskId, snapshot, stats, checkpoint, processed, completedCategories, flush, errors, engine } = input
+    let interrupted = false
 
     for (const target of input.targets) {
-      if (input.aborted()) break
+      if (input.aborted() || input.paused()) {
+        interrupted = true
+        break
+      }
       const { category } = target
       if (completedCategories.has(category.categoryId)) continue
 
@@ -783,7 +812,10 @@ export class TaskExecutor {
       let categoryFailed = false
 
       for (let pageIndex = 0; pageIndex < pageCount; pageIndex += 1) {
-        if (input.aborted()) break
+        if (input.aborted() || input.paused()) {
+          interrupted = true
+          break
+        }
         const pageUrl = pageUrls[pageIndex]!
         stats.currentPage = pageIndex + 1
         checkpoint.page = pageIndex + 1
@@ -807,7 +839,10 @@ export class TaskExecutor {
             detail: { duplicateCount: page.duplicateCount },
           })
         } catch (error) {
-          if (input.aborted()) break
+          if (input.aborted() || input.paused()) {
+            interrupted = true
+            break
+          }
           const info = errorInfo(error)
           stats.failed += 1
           categoryFailed = true
@@ -826,7 +861,10 @@ export class TaskExecutor {
         }
 
         for (const link of links) {
-          if (input.aborted()) break
+          if (input.aborted() || input.paused()) {
+            interrupted = true
+            break
+          }
           const normalized = normalizeArticleUrl(link.url)
           if (input.seen.has(normalized)) continue
           input.seen.add(normalized)
@@ -866,13 +904,15 @@ export class TaskExecutor {
           flush(false)
         }
         flush(true)
+        if (interrupted) break
       }
 
-      if (!categoryFailed) {
+      if (!categoryFailed && !interrupted) {
         completedCategories.add(category.categoryId)
         checkpoint.page = 0
       }
       flush(true)
+      if (interrupted) break
     }
   }
 
@@ -892,15 +932,20 @@ export class TaskExecutor {
     completedCategories: Set<number>
     signal: AbortSignal
     aborted: () => boolean
+    paused: () => boolean
     limiter: IntervalLimiter
     flush: (force: boolean) => void
     errors: string[]
     loggerOf: (category: TaskCategorySnapshot) => CrawlLogger
   }): Promise<void> {
     const { taskId, snapshot, stats, checkpoint, processed, completedCategories, flush, errors } = input
+    let interrupted = false
 
     for (const target of input.targets) {
-      if (input.aborted()) break
+      if (input.aborted() || input.paused()) {
+        interrupted = true
+        break
+      }
       const { category } = target
       if (completedCategories.has(category.categoryId)) continue
 
@@ -914,7 +959,10 @@ export class TaskExecutor {
 
       // 分批拉取待补采文章，直到没有新的待处理记录或任务被中断
       for (;;) {
-        if (input.aborted()) break
+        if (input.aborted() || input.paused()) {
+          interrupted = true
+          break
+        }
         const pending = targetIds
           ? listArticlesForDetailCollectByIds({
               ids: targetIds,
@@ -930,7 +978,10 @@ export class TaskExecutor {
         if (pending.length === 0) break
 
         for (const article of pending) {
-          if (input.aborted()) break
+          if (input.aborted() || input.paused()) {
+            interrupted = true
+            break
+          }
           const normalized = normalizeArticleUrl(article.url)
           if (processed.has(normalized)) continue
           stats.total += 1
@@ -966,10 +1017,12 @@ export class TaskExecutor {
         flush(true)
         // 指定 id 的补采只需一轮：再查还是同一批，靠 processed 过滤会空转
         if (targetIds) break
+        if (interrupted) break
       }
 
-      completedCategories.add(category.categoryId)
+      if (!interrupted) completedCategories.add(category.categoryId)
       flush(true)
+      if (interrupted) break
     }
   }
 

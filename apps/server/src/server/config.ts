@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 
 export const APP_NAME = 'WebCrawler'
-export const APP_VERSION = '0.7.0'
+export const APP_VERSION = '0.8.0'
 
 export type AppEnv = 'development' | 'production' | 'test'
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'

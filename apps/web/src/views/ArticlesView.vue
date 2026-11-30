@@ -5,7 +5,7 @@
  * 列表不返回正文（由服务端控制体积）；导出走后端流式接口，
  * 前端只负责触发下载，不在浏览器里拼大数组。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { CloudDownload, Download, Eye, FileJson, FileSpreadsheet, RefreshCw, Trash2 } from '@lucide/vue'
@@ -21,6 +21,14 @@ import {
 import { listSites } from '@/api/sites'
 import { errorMessage } from '@/api/client'
 import { useListQuery } from '@/composables/useListQuery'
+import {
+  parseArticleListQuery,
+  sameArticleListState,
+  sameLocationQuery,
+  writeArticleListQuery,
+  type ArticleDetailStatus,
+  type ArticleListState,
+} from '@/lib/articles-query'
 import { useCategoryTree } from '@/composables/useCategoryTree'
 import PageHeader from '@/components/common/PageHeader.vue'
 import SearchBar from '@/components/common/SearchBar.vue'
@@ -32,16 +40,9 @@ import CategorySelect from '@/components/common/CategorySelect.vue'
 const route = useRoute()
 const router = useRouter()
 
-/* ------------------------------ 分页与 URL 同步 ------------------------------ */
+/* --------------------------- 分页 / 筛选与 URL 同步 --------------------------- */
 
-/** 只允许正整数；非法或缺省时回退默认值。 */
-function positiveIntQuery(raw: string | null | (string | null)[] | undefined, fallback: number): number {
-  const value = Number(Array.isArray(raw) ? raw[0] : (raw ?? fallback))
-  return Number.isInteger(value) && value > 0 ? value : fallback
-}
-
-const initialPage = positiveIntQuery(route.query.page, 1)
-const initialPageSize = positiveIntQuery(route.query.pageSize, 20)
+const initialState = parseArticleListQuery(route.query)
 
 const list = useListQuery<
   ArticleSummaryDto,
@@ -57,7 +58,7 @@ const list = useListQuery<
     listArticles({
       page: params.page,
       pageSize: params.pageSize,
-      keyword: params.keyword || undefined,
+      keyword: params.keyword.trim() || undefined,
       siteId: params.siteId || undefined,
       categoryId: params.categoryId || undefined,
       detailStatus: (params.detailStatus || undefined) as 'pending' | 'collected' | 'failed' | undefined,
@@ -67,35 +68,60 @@ const list = useListQuery<
       order: 'desc',
     }),
   { keyword: '', siteId: undefined, categoryId: undefined, detailStatus: '', range: null },
-  { page: initialPage, pageSize: initialPageSize },
+  { page: initialState.page, pageSize: initialState.pageSize, immediate: false },
 )
 
-/** 分页状态 → URL：默认值从地址栏移除，无变化时 write 不触发路由导航。 */
-function syncPaginationQuery(): void {
-  const query = { ...route.query }
-  if (list.page.value === 1) delete query.page
-  else query.page = String(list.page.value)
-  if (list.pageSize.value === 20) delete query.pageSize
-  else query.pageSize = String(list.pageSize.value)
-  const unchanged =
-    Object.keys(query).length === Object.keys(route.query).length &&
-    Object.keys(query).every((key) => query[key] === route.query[key])
-  if (!unchanged) void router.replace({ query })
+// 首屏先恢复 URL 里的筛选条件再发请求；此时 watch 尚未注册，不会写回 URL 或重复加载。
+list.filters.keyword = initialState.keyword
+list.filters.siteId = initialState.siteId
+list.filters.categoryId = initialState.categoryId
+list.filters.detailStatus = initialState.detailStatus
+list.filters.range = initialState.range
+void list.load()
+
+function currentState(): ArticleListState {
+  return {
+    page: list.page.value,
+    pageSize: list.pageSize.value,
+    keyword: list.filters.keyword,
+    // el-select 清空时可能给 null，统一归一化，避免与 URL 解析出的 undefined 误判为不同
+    siteId: list.filters.siteId || undefined,
+    categoryId: list.filters.categoryId || undefined,
+    detailStatus: (list.filters.detailStatus || '') as ArticleDetailStatus,
+    range: list.filters.range,
+  }
 }
 
-watch([list.page, list.pageSize], syncPaginationQuery)
+/** 状态 → URL：默认值不写入，无变化不导航；post 合并同一 tick 内的多次改动。 */
+function syncQuery(): void {
+  const next = writeArticleListQuery(route.query, currentState())
+  if (sameLocationQuery(next, route.query)) return
+  void router.replace({ query: next })
+}
 
-// URL → 分页状态：地址栏手改 / 浏览器前进后退 / 跨页带参跳转时重查
+watch([list.page, list.pageSize, list.filters], syncQuery, { deep: true, flush: 'post' })
+
+/** URL → 状态：地址栏手改 / 前进后退 / 带参跳转，批量恢复后只重查一次。 */
+let restoringQuery = false
 watch(
-  () => [route.query.page, route.query.pageSize] as const,
-  ([rawPage, rawSize]) => {
-    const nextPage = positiveIntQuery(rawPage, 1)
-    const nextPageSize = positiveIntQuery(rawSize, 20)
-    if (nextPage === list.page.value && nextPageSize === list.pageSize.value) return
-    list.page.value = nextPage
-    list.pageSize.value = nextPageSize
+  () => route.query,
+  (query) => {
+    const next = parseArticleListQuery(query)
+    if (sameArticleListState(next, currentState())) return
+    restoringQuery = true
+    list.page.value = next.page
+    list.pageSize.value = next.pageSize
+    list.filters.keyword = next.keyword
+    list.filters.siteId = next.siteId
+    list.filters.categoryId = next.categoryId
+    list.filters.detailStatus = next.detailStatus
+    list.filters.range = next.range
+    void nextTick(() => {
+      restoringQuery = false
+    })
     void list.load()
   },
+  { deep: true, flush: 'post' },
 )
 
 const siteOptions = ref<SiteDto[]>([])
@@ -115,8 +141,14 @@ async function loadSiteOptions(): Promise<void> {
 watch(
   () => list.filters.siteId,
   () => {
-    // 切换站点后原栏目归属失效，清掉筛选；选项由 CategorySelect 自己按站点过滤
+    // 从 URL 恢复时 siteId 与 categoryId 是一起写入的，不能把有效栏目清掉，
+    // 也不必再查一次（URL → 状态那一路已经加载）
+    if (restoringQuery) return
+    // 切换站点后原栏目归属失效，清掉筛选；选项由 CategorySelect 自己按站点过滤。
+    // 搜索统一在这里触发：el-select 的 change 比这个 watcher 先跑，
+    // 在那里 search 会带着还没清掉的旧 categoryId 发请求。
     list.filters.categoryId = undefined
+    list.search()
   },
 )
 
@@ -335,7 +367,6 @@ void loadCategoryTree()
         clearable
         filterable
         style="width: 170px"
-        @change="list.search()"
       >
         <el-option v-for="site in siteOptions" :key="site.id" :label="site.name" :value="site.id" />
       </el-select>

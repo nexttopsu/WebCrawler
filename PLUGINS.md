@@ -2,7 +2,7 @@
 
 一句话：**插件是服务端源码的一部分**。在 `apps/server/src/plugins/` 下新建一个 `.ts` 文件，用 `definePlugin` 定义并 `export default`，重启服务就能用——**不用在任何地方登记**，服务端启动时会自动扫描目录。
 
-- 适用版本：核心 `0.7.x`（`PLUGINS_PACKAGE.version = 0.7.0`）
+- 适用版本：核心 `0.8.x`（`PLUGINS_PACKAGE.version = 0.8.0`）
 - 相关源码：
   - `apps/server/src/plugin-system/sdk.ts` — 编写入口 `definePlugin` 与类型约束
   - `apps/server/src/plugin-system/types.ts` — 契约与返回结构

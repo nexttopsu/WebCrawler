@@ -80,7 +80,7 @@ export function createPluginRegistry(): PluginRegistry {
 
 export const PLUGINS_PACKAGE = {
   name: 'plugin-system',
-  version: '0.7.0',
+  version: '0.8.0',
   description: '插件系统：内置插件契约、类型 SDK 与注册表',
 } as const
 

@@ -1,6 +1,6 @@
 {
   "name": "@webcrawler/server",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "WebCrawler 后端：h3 服务、采集引擎、插件系统与数据库",

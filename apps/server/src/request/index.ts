@@ -15,6 +15,6 @@ export * from './scoped-request.js'
 
 export const REQUEST_PACKAGE = {
   name: 'request',
-  version: '0.7.0',
+  version: '0.8.0',
   description: '统一请求层：HTTP / 浏览器 / 代理适配',
 } as const

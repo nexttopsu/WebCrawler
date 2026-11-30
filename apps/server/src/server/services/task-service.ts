@@ -649,6 +649,11 @@ export function pauseTask(id: number): TaskDto {
 }
 
 export function resumeTask(id: number): TaskDto {
+  const status = normalizeTaskStatus(getTaskRow(id).status)
+  // 「继续」只针对暂停的任务；取消/失败的任务要走「重试」，避免绕过重试的计数重置。
+  if (status !== CrawlTaskStatus.PAUSED) {
+    throw new ConflictError(`只有已暂停的任务可以恢复，当前状态：${status}`, { taskId: id, status })
+  }
   transitionTask(id, CrawlTaskStatus.PENDING)
   writeLog({ taskId: id, level: 'info', stage: 'task', message: '任务已恢复，重新排队' })
   return getTask(id)

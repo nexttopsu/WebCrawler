@@ -10,6 +10,7 @@ import { createApp } from '../../../src/server/app.js'
 import { getAppRuntime, resetAppRuntime } from '../../../src/server/app-runtime.js'
 import { loadConfig } from '../../../src/server/config.js'
 import { createLogger } from '../../../src/server/lib/logger.js'
+import type { RequestClient } from '../../../src/request/index.js'
 import type { TaskRuntime } from '../../../src/server/services/task-runtime.js'
 
 export interface TestAppOptions {
@@ -18,11 +19,14 @@ export interface TestAppOptions {
   proxySecretKey?: string | null
   taskConcurrency?: number
   taskRateLimitMs?: number
+  /** 注入可控请求客户端，用于精确制造暂停/恢复时的请求时序 */
+  request?: RequestClient
 }
 
 export function startTestApp(options: TestAppOptions = {}): H3 {
   initDatabase({ file: ':memory:' })
   return createApp({
+    request: options.request,
     config: {
       ...loadConfig({}),
       logLevel: 'error',

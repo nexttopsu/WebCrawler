@@ -43,7 +43,7 @@ describe('系统设置', () => {
       ]),
     )
 
-    expect(readonly.version).toBe('0.7.0')
+    expect(readonly.version).toBe('0.8.0')
     expect(readonly.databaseFile).toContain('memory')
     expect(readonly.schemaVersion).toBe(8)
     expect(typeof readonly.activeTimeZone).toBe('string')
