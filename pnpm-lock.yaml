@@ -165,10 +165,6 @@ settings:
 importers:
 
   .:
-    dependencies:
-      md5:
-        specifier: ^2.3.0
-        version: 2.3.0
     devDependencies:
       concurrently:
         specifier: ^9.1.2
@@ -185,6 +181,9 @@ importers:
       h3:
         specifier: ^2.0.8
         version: 2.0.8
+      md5:
+        specifier: ^2.3.0
+        version: 2.3.0
       ormlet:
         specifier: ^2.1.2
         version: 2.1.2
