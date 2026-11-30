@@ -9,6 +9,7 @@
  *
  * 敏感信息一律不落在这里：默认代理只存 `proxyId`，密码仍在代理表内加密。
  */
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { getDatabaseContext, getModels, type SystemSettingRow } from '../../database/index.js'
 import type {
   SettingControl,
@@ -20,6 +21,7 @@ import type {
 import { z } from 'zod'
 import type { AppConfig, LogLevel } from '../config.js'
 import { ValidationError } from '../errors.js'
+import { findProjectRoot } from '../lib/database-registry.js'
 import type { Logger } from '../lib/logger.js'
 import { pruneCrawlLogs } from './log-service.js'
 
@@ -578,6 +580,17 @@ export function readSettings(): SettingValues {
   return getSettings()
 }
 
+/**
+ * 运行信息里的数据库路径：项目根目录下的文件显示成 `/database/xxx.db`，
+ * 避免把本机绝对路径暴露到界面上；内存库或项目外的路径原样返回。
+ */
+export function toDisplayDatabasePath(file: string): string {
+  if (file.startsWith(':') || file.startsWith('file:')) return file
+  const rel = relative(findProjectRoot(), resolve(file))
+  if (rel.startsWith('..') || isAbsolute(rel)) return file
+  return `/${rel.split(sep).join('/')}`
+}
+
 /** 组装设置页需要的完整载荷（含只读运行信息）。 */
 export function buildSettingsDto(config: AppConfig): SystemSettingsDto {
   const values = getSettings()
@@ -589,7 +602,7 @@ export function buildSettingsDto(config: AppConfig): SystemSettingsDto {
       env: config.env,
       node: process.version,
       platform: `${process.platform}/${process.arch}`,
-      databaseFile: context.file,
+      databaseFile: toDisplayDatabasePath(context.file),
       databaseFileSource: config.databaseFileSource,
       schemaVersion: context.migrations.at(-1)?.id ?? 0,
       uptimeSeconds: Math.round(process.uptime()),

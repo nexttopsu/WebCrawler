@@ -1,7 +1,9 @@
+import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { H3 } from 'h3'
 import { getDatabaseContext } from '../../src/database/index.js'
-import { readSettings } from '../../src/server/services/settings-service.js'
+import { findProjectRoot } from '../../src/server/lib/database-registry.js'
+import { readSettings, toDisplayDatabasePath } from '../../src/server/services/settings-service.js'
 import { call, getTestRuntime, json, startTestApp, stopTestApp } from './helpers/app.js'
 
 /**
@@ -167,5 +169,18 @@ describe('系统设置', () => {
     const on = await call(app, '/api/settings', json({ 'browser.headless': true }, 'PATCH'))
     expect(on.status).toBe(200)
     expect(readSettings().browserHeadless).toBe(true)
+  })
+})
+
+describe('运行信息中的数据库路径', () => {
+  it('项目根目录内的库显示为相对路径', () => {
+    const file = resolve(findProjectRoot(), 'database', 'webcrawler.db')
+    expect(toDisplayDatabasePath(file)).toBe('/database/webcrawler.db')
+  })
+
+  it('内存库和项目外的路径原样返回', () => {
+    expect(toDisplayDatabasePath(':memory:')).toBe(':memory:')
+    const outside = resolve(findProjectRoot(), '..', 'outside.db')
+    expect(toDisplayDatabasePath(outside)).toBe(outside)
   })
 })

@@ -41,6 +41,7 @@ export interface SystemSettingReadonlyDto {
   env: string
   node: string
   platform: string
+  /** 项目根目录下的库显示为 `/database/xxx.db`，其余情况原样返回 */
   databaseFile: string
   /** databaseFile 的来源：env 覆盖时界面禁用切换 */
   databaseFileSource: 'env' | 'pointer' | 'default'

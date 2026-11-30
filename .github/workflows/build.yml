@@ -1,8 +1,8 @@
 name: build
 
 on:
+  # 只在打 tag 发布时构建打包；日常 push 不再触发，本地已做类型检查与测试
   push:
-    branches: [master]
     tags: ['v*']
   workflow_dispatch:
 
@@ -30,7 +30,7 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
-      # 每次 push / tag / 手动触发都验证前后端能构建。
+      # tag / 手动触发时构建前后端，作为打包产物。
       - name: Build server and web
         run: pnpm build
 
