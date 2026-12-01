@@ -184,7 +184,7 @@ pnpm --filter @webcrawler/core demo:crawl
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `HOST` | `127.0.0.1` | 监听地址 |
+| `HOST` | `0.0.0.0` | 监听地址。默认监听全部网卡，手机等局域网设备可直接访问（扫码下载导出库）；只允许本机访问时设为 `127.0.0.1` |
 | `PORT` | `3000` | 监听端口 |
 | `DATABASE_FILE` | `<项目根>/database/webcrawler.db` | SQLite 文件，父目录自动创建 |
 | `WEBCRAWLER_DATA_DIR` | `<项目根>/database` | 数据库目录。目录内所有 `.db` / `.sqlite` 文件都会出现在设置页的库列表中；`current.txt` 保存当前选中的文件名 |
@@ -272,7 +272,7 @@ pnpm --filter @webcrawler/core demo:crawl
 | GET | `/api/articles` | 文章列表（`keyword`/`siteId`/`categoryId`/`taskId`/`status`/`publishedFrom`/`crawledFrom`/`sort`） |
 | GET | `/api/articles/export` | 导出 `format=json\|csv`，流式返回，单次上限 5000（`x-export-limit` 标出实际限额） |
 | GET / DELETE | `/api/articles/:id` | 文章详情（正文 / 图片 / JSON 扩展）/ 单篇删除 |
-| GET | `/api/articles/:id/raw` | 原始 HTML（入库时截断至 512 KB） |
+| GET | `/api/articles/:id/raw` | 原始 HTML（默认未保存时返回空串；上限 512 KB） |
 | POST | `/api/articles/batch-delete` | 批量删除（单次最多 100 条，返回 `deleted` 与 `missing`） |
 | POST | `/api/articles/collect-detail` | 详情补采：按 `ids` 或筛选条件提交，按「站点 + 栏目」拆成 `detail` 任务，返回 `articleCount` / `tasks` |
 | GET | `/api/logs` | 任务日志（`taskId`/`siteId`/`categoryId`/`level`/`stage`/`keyword`/`from`/`to`），写入时已脱敏 |
@@ -524,7 +524,9 @@ running ──▶ cancelled
 ### 文章与导出
 
 - 列表走 `runRawList`（参数绑定 + `ESCAPE '\'`），关键词命中标题 / 摘要 / 正文。
-- `rawHtml` 入库截断 512 KB，`extra` 截断 16 KB，`images` 存 JSON 数组；`coverUrl` 为空时导出为空单元格，不补默认图。
+- **整页原始 HTML 默认不入库**：`rawHtml` 只存详情页整页快照，约占文章数据一半体积，而唯一消费方是详情页的「原始 HTML」查看页。需要时在「设置 → 文章入库 → 保留原始 HTML」（`article.keepRawHtml`）打开；详情校验失败的文章无论是否开启都会留一份诊断快照。上限 512 KB，按 **UTF-8 字节** 截断（不是字符数，中文不会占掉三倍配额）。
+- 历史库可用 `node apps/server/scripts/clear-raw-html.mjs` 清洗：先 `VACUUM INTO` 备份，再置空 `rawHtml` 并 `VACUUM` 回收空间（不 VACUUM 文件不会变小）。加 `--dry-run` 只统计不修改。
+- `extra` 截断 16 KB，`images` 存 JSON 数组；`coverUrl` 为空时导出为空单元格，不补默认图。
 - 导出用 `ReadableStream` + 分批 SQL（`LIMIT/OFFSET`，每批 200），单次硬上限 5000 条，CSV 带 BOM + CRLF，避免 Excel 乱码。
 
 ### 代理与密码
@@ -620,7 +622,7 @@ ORMlet 只接受 `TEXT` / `INTEGER` / `REAL` / `BLOB`，不支持 `NOT NULL`、`
 | `/plugins` | 插件管理 | 内置插件列表（id / 类型 / 支持位置 / 源码位置）、详情、错误日志、启用停用 |
 | `/logs` | 日志中心 | 任务 / 网站 / 级别 / 阶段 / 时间 / 关键词筛选、展开详情、复制、跳转任务 |
 | `/debug-data` | 调试数据 | 按网址存档响应原文（网址 / 类型 / 启停筛选，列表不展示 raw）；新增 / 编辑 / 查看原文 / 启停 / 单删 / 勾选与筛选批量删除；采集与测试器网址完全匹配时直接返回 raw；「启动浏览器」现场浏览并把访问的网页自动入库 |
-| `/settings` | 系统设置 | 分组表单（请求 / 任务 / 浏览器 / 日志 / 系统）、生效方式标注、只读运行信息、脏值保存与撤销 |
+| `/settings` | 系统设置 | 分组表单（请求 / 任务 / 文章入库 / 浏览器 / 日志 / 系统）、生效方式标注、只读运行信息、脏值保存与撤销 |
 
 ### 设计体系
 

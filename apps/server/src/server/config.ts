@@ -54,7 +54,11 @@ export interface AppConfig {
 }
 
 const DEFAULT_PORT = 3000
-const DEFAULT_HOST = '127.0.0.1'
+/**
+ * 默认监听全部网卡：手机等局域网设备需要直连（扫码下载导出库）。
+ * 只允许本机访问时用 `HOST=127.0.0.1` 显式覆盖。
+ */
+const DEFAULT_HOST = '0.0.0.0'
 const LOG_LEVELS: readonly LogLevel[] = ['debug', 'info', 'warn', 'error']
 
 function parseEnv(raw: string | undefined): AppEnv {

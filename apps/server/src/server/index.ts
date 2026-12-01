@@ -1,3 +1,4 @@
+import { networkInterfaces } from 'node:os'
 import { serve } from 'h3'
 import { closeDatabase, initDatabase } from '../database/index.js'
 import { createApp } from './app.js'
@@ -9,6 +10,24 @@ import { setRestartHandler } from './lib/restart.js'
 const config = loadConfig()
 const logger = createLogger(config.logLevel)
 
+/**
+ * 启动日志里展示的访问地址。
+ *
+ * 监听 `0.0.0.0` 时打印具体网卡地址：`http://0.0.0.0:3000` 既点不开，
+ * 也没法直接告诉用户手机上该输哪个 IP。
+ */
+function describeUrls(host: string, port: number): string[] {
+  if (host !== '0.0.0.0' && host !== '::') return [`http://${host}:${port}`]
+
+  const urls: string[] = []
+  for (const entries of Object.values(networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if (entry.family === 'IPv4' && !entry.internal) urls.push(`http://${entry.address}:${port}`)
+    }
+  }
+  return urls.length > 0 ? urls : [`http://localhost:${port}`]
+}
+
 async function main(): Promise<void> {
   const database = initDatabase({ file: config.databaseFile })
   const app = createApp({ config, logger })
@@ -17,7 +36,8 @@ async function main(): Promise<void> {
   const server = serve(app, { port: config.port, hostname: config.host })
 
   logger.info(`${config.name} v${config.version} 已启动`, {
-    url: `http://${config.host}:${config.port}`,
+    url: describeUrls(config.host, config.port),
+    host: config.host,
     env: config.env,
     database: database.file,
     schemaVersion: database.migrations.at(-1)?.id ?? 0,
