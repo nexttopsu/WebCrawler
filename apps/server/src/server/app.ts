@@ -6,6 +6,7 @@ import { loadConfig, type AppConfig } from './config.js'
 import { MethodNotAllowedError, NotFoundError } from './errors.js'
 import { createLogger, type Logger } from './lib/logger.js'
 import { createResourcesHandler } from './lib/resources.js'
+import { createExportDownloadHandler } from './lib/export-download.js'
 import { createCorsMiddleware } from './middleware/cors.js'
 import { createErrorHandler } from './middleware/error-handler.js'
 import { createRequestLogger } from './middleware/request-logger.js'
@@ -22,6 +23,7 @@ import { articleRoutes } from './routes/articles.js'
 import { logRoutes } from './routes/logs.js'
 import { debugDataRoutes } from './routes/debug-data.js'
 import { openRoutes } from './routes/open.js'
+import { exportRoutes } from './routes/exports.js'
 import { scheduleRoutes } from './routes/schedules.js'
 import { pluginRoutes } from './routes/plugins.js'
 import { registerBuiltinPlugins } from './services/plugin-service.js'
@@ -107,6 +109,7 @@ export function createApp(options: CreateAppOptions = {}): H3 {
     ...healthRoutes(config),
     ...systemRoutes(config, registry),
     ...databaseRoutes(serviceDeps),
+    ...exportRoutes(serviceDeps),
     // 对外开放的只读接口：独立前缀，全部是 GET
     ...openRoutes(),
     ...siteRoutes(serviceDeps),
@@ -130,6 +133,8 @@ export function createApp(options: CreateAppOptions = {}): H3 {
   }
 
   // 静态资源：仓库根 resources/ 目录（采集下载的缩略图等），必须注册在兜底路由之前。
+  // 导出库走专用流式处理器（支持 Range），必须排在通用 resources 之前才有机会命中。
+  app.all('/resources/database/**', createExportDownloadHandler())
   // 用 all 注册让 HEAD 也能命中；GET/HEAD 之外的请求由 serveStatic 抛 405。
   app.all('/resources/**', createResourcesHandler())
 

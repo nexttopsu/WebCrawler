@@ -3,6 +3,8 @@ import type {
   DatabaseCreatePayload,
   DatabaseListPayload,
   DatabaseSelectPayload,
+  ExportListPayload,
+  ExportResultPayload,
   HealthPayload,
   SystemInfoPayload,
 } from './types'
@@ -36,4 +38,25 @@ export function selectDatabase(name: string): Promise<DatabaseSelectPayload> {
     method: 'POST',
     body: JSON.stringify({ name }),
   })
+}
+
+/** 列出 `resources/database/` 中的导出文件与可用局域网地址。 */
+export function fetchExports(): Promise<ExportListPayload> {
+  return apiRequest<ExportListPayload>('/system/exports')
+}
+
+/** 清洗指定数据库并导出到 `resources/database/`。 */
+export function exportDatabase(source: string): Promise<ExportResultPayload> {
+  return apiRequest<ExportResultPayload>('/system/exports', {
+    method: 'POST',
+    body: JSON.stringify({ source }),
+  })
+}
+
+/** 删除导出文件。 */
+export function deleteExport(name: string): Promise<{ name: string; deleted: true }> {
+  return apiRequest<{ name: string; deleted: true }>(
+    `/system/exports/${encodeURIComponent(name)}`,
+    { method: 'DELETE' },
+  )
 }

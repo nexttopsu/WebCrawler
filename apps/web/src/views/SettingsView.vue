@@ -7,8 +7,9 @@
  * 只有真正改动过的项才会进入 PATCH，减少无意义写入。
  */
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
-import { Check, RotateCcw, Save } from '@lucide/vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import QRCode from 'qrcode'
+import { Check, Download, QrCode, RotateCcw, Save, Trash2 } from '@lucide/vue'
 import type {
   ProxyDto,
   SettingEffect,
@@ -17,8 +18,15 @@ import type {
   SystemSettingsDto,
 } from '@webcrawler/shared'
 import { fetchSettings, updateSettings } from '@/api/settings'
-import { createDatabase, fetchDatabases, selectDatabase } from '@/api/system'
-import type { DatabaseListPayload } from '@/api/types'
+import {
+  createDatabase,
+  deleteExport,
+  exportDatabase,
+  fetchDatabases,
+  fetchExports,
+  selectDatabase,
+} from '@/api/system'
+import type { DatabaseListPayload, ExportFileDto, ExportListPayload } from '@/api/types'
 import { listProxies } from '@/api/proxies'
 import { errorMessage } from '@/api/client'
 import { useAsyncState } from '@/composables/useAsyncState'
@@ -34,12 +42,13 @@ const app = useAppStore()
 const GROUP_LABEL: Record<SettingGroup, string> = {
   request: '请求默认值',
   task: '任务与调度',
+  article: '文章入库',
   browser: '浏览器采集',
   log: '日志',
   system: '系统',
 }
 
-const GROUP_ORDER: SettingGroup[] = ['request', 'task', 'browser', 'log', 'system']
+const GROUP_ORDER: SettingGroup[] = ['request', 'task', 'article', 'browser', 'log', 'system']
 
 /** 时区下拉的常用候选；允许用户自己输入任意 IANA 名称。 */
 const TIMEZONE_OPTIONS = [
@@ -257,6 +266,157 @@ async function confirmDatabaseSwitch(): Promise<void> {
   }
 }
 
+/* ------------------------- 数据导出（手机扫码下载） ------------------------- */
+
+const exportDrawerVisible = ref(false)
+const exportList = useAsyncState<ExportListPayload>(() => fetchExports())
+const exportSource = ref('')
+const exporting = ref(false)
+const exportBase = ref('')
+
+const qrVisible = ref(false)
+const qrLoading = ref(false)
+const qrDataUrl = ref('')
+const qrUrl = ref('')
+const qrFile = ref<ExportFileDto | null>(null)
+
+const exportFiles = computed(() => exportList.data.value?.files ?? [])
+const minContentLength = computed(() => exportList.data.value?.minContentLength ?? 50)
+const lanReachable = computed(() => exportList.data.value?.lanReachable ?? true)
+
+/** 当前页面的对外地址；部署到域名/反向代理后，它就是要给手机用的地址。 */
+const pageOrigin = window.location.origin
+const isLoopbackOrigin = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(pageOrigin)
+
+/**
+ * 可选基础地址：
+ * 1. 页面访问地址（location.origin）——域名部署时就是对外地址；
+ * 2. 服务端探测到的网卡地址——局域网直连用。
+ * 两者重复时只保留第一条，避免下拉框里出现两个一样的地址。
+ */
+const baseOptions = computed(() => {
+  const options = [
+    { value: pageOrigin, label: `${pageOrigin}（当前访问地址）` },
+    ...(exportList.data.value?.addresses ?? []).map((address) => ({ value: address, label: address })),
+  ]
+  return options.filter((item, index) => options.findIndex((other) => other.value === item.value) === index)
+})
+
+/** 当前选中的下载地址是否为回环地址（手机访问不到）。 */
+const isLoopbackBase = computed(() =>
+  /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(exportBase.value || pageOrigin),
+)
+
+/**
+ * 默认地址：以域名/局域网 IP 打开页面时用页面地址（部署到域名后无需再改）；
+ * 以 localhost 打开时退回第一条网卡地址，否则二维码手机扫不了。
+ */
+function pickBase(): string {
+  if (!isLoopbackOrigin) return pageOrigin
+  const list = exportList.data.value?.addresses ?? []
+  return list[0] ?? pageOrigin
+}
+
+watch(
+  () => databases.data.value?.files,
+  (files) => {
+    if (!exportSource.value && files?.length) exportSource.value = files[0]?.name ?? ''
+  },
+  { immediate: true },
+)
+
+async function openExportDrawer(): Promise<void> {
+  exportDrawerVisible.value = true
+  await exportList.run()
+  exportBase.value = pickBase()
+  if (!exportSource.value) exportSource.value = databases.data.value?.files[0]?.name ?? ''
+}
+
+/** 清洗并导出：只保留 article/site/category，清空 rawHtml，剔除空壳文章。 */
+async function runExport(): Promise<void> {
+  if (!exportSource.value) {
+    ElMessage.warning('请先选择要导出的数据库')
+    return
+  }
+  exporting.value = true
+  try {
+    const result = await exportDatabase(exportSource.value)
+    await exportList.run()
+    exportBase.value = pickBase()
+    const extra = result.removedArticles ? `，剔除 ${result.removedArticles} 篇空壳` : ''
+    ElMessage.success(
+      `已导出 ${result.name}（${formatSize(result.size)}，${result.articleCount} 篇${extra}）`,
+    )
+  } catch (error) {
+    ElMessage.error(errorMessage(error))
+  } finally {
+    exporting.value = false
+  }
+}
+
+async function removeExport(file: ExportFileDto): Promise<void> {
+  try {
+    await ElMessageBox.confirm(`确定删除导出文件 ${file.name}？`, '删除文件', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  try {
+    await deleteExport(file.name)
+    await exportList.run()
+    ElMessage.success('已删除')
+  } catch (error) {
+    ElMessage.error(errorMessage(error))
+  }
+}
+
+/** 点击行内「二维码」：用当前地址实时生成。 */
+async function showQr(file: ExportFileDto): Promise<void> {
+  qrFile.value = file
+  qrVisible.value = true
+  await buildQr()
+}
+
+/** 重新生成：地址或文件名变化后重画，不复用旧图。 */
+async function buildQr(): Promise<void> {
+  if (!qrFile.value) return
+  qrLoading.value = true
+  try {
+    const base = exportBase.value || pickBase()
+    const url = `${base}${qrFile.value.url}`
+    qrUrl.value = url
+    qrDataUrl.value = await QRCode.toDataURL(url, {
+      width: 320,
+      margin: 1,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#1f2a26', light: '#ffffff' },
+    })
+  } catch (error) {
+    ElMessage.error(errorMessage(error))
+  } finally {
+    qrLoading.value = false
+  }
+}
+
+async function copyQrUrl(): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(qrUrl.value)
+    ElMessage.success('链接已复制')
+  } catch {
+    ElMessage.warning('复制失败，请手动选中链接复制')
+  }
+}
+
+function formatDateTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
 function formatUptime(seconds: number): string {
   if (seconds < 60) return `${seconds} 秒`
   const minutes = Math.floor(seconds / 60)
@@ -323,7 +483,13 @@ void databases.run()
       <section v-if="databases.data.value" class="wb-card database-card">
         <div class="readonly-card__head">
           <h2 class="section-title">数据库文件</h2>
-          <span class="readonly-card__meta">数据目录中的 .db / .sqlite 文件</span>
+          <div class="database-head__right">
+            <span class="readonly-card__meta">数据目录中的 .db / .sqlite 文件</span>
+            <el-button type="primary" plain size="small" @click="openExportDrawer">
+              <Download :size="14" />
+              导出数据
+            </el-button>
+          </div>
         </div>
         
         <div class="database-actions">
@@ -482,6 +648,118 @@ void databases.run()
       <p class="db-target wb-mono">{{ selectedDb }}</p>
       <p class="wb-secondary">指针文件会立即更新，服务重启后新库才会生效。</p>
     </ConfirmDialog>
+
+    <!-- 数据导出：清洗后落到 resources/database，由静态托管，手机扫码直接下载 -->
+    <el-drawer
+      v-model="exportDrawerVisible"
+      title="数据导出"
+      size="760px"
+      append-to-body
+    >
+      <div class="export-toolbar">
+        <el-select
+          v-model="exportSource"
+          placeholder="选择要导出的数据库"
+          filterable
+          class="export-source"
+        >
+          <el-option
+            v-for="file in databases.data.value?.files ?? []"
+            :key="file.name"
+            :label="file.name"
+            :value="file.name"
+          >
+            <span>{{ file.name }}</span>
+            <span class="wb-muted"> · {{ formatSize(file.size) }}</span>
+          </el-option>
+        </el-select>
+        <el-button
+          type="primary"
+          :loading="exporting"
+          :disabled="!exportSource || exporting"
+          @click="runExport"
+        >
+          导出数据
+        </el-button>
+      </div>
+
+      <p class="export-hint wb-muted">
+        清洗规则：只保留 <code>article</code> / <code>site</code> / <code>category</code>；清空
+        <code>rawHtml</code>；剔除正文少于 {{ minContentLength }} 字的空壳文章；导出前执行
+        <code>VACUUM</code> 并落回非 WAL 模式。文件名为「原文件名-日期.db」。
+      </p>
+
+      <el-alert
+        v-if="isLoopbackBase"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="当前下载地址是本机回环地址，手机访问不到"
+        :description="
+          lanReachable
+            ? '请从下拉框换成本机网卡地址，或把页面部署到域名后使用「当前访问地址」。'
+            : '服务只监听本机地址，请以 HOST=0.0.0.0 启动，或改用局域网 IP / 域名访问本页面。'
+        "
+        class="export-alert"
+      />
+
+      <div class="export-address">
+        <span class="export-address__label">下载地址</span>
+        <el-select v-model="exportBase" size="small" class="export-address__select" @change="qrVisible && buildQr()">
+          <el-option
+            v-for="item in baseOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </el-select>
+      </div>
+
+      <el-table v-loading="exportList.loading.value" :data="exportFiles" class="export-table" empty-text="还没有导出文件">
+        <el-table-column prop="name" label="文件" min-width="240">
+          <template #default="{ row }">
+            <span class="wb-mono">{{ row.name }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="大小" width="100">
+          <template #default="{ row }">{{ formatSize(row.size) }}</template>
+        </el-table-column>
+        <el-table-column label="生成时间" width="150">
+          <template #default="{ row }">{{ formatDateTime(row.modifiedAt) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="180" align="right">
+          <template #default="{ row }">
+            <el-button size="small" text type="primary" @click="showQr(row)">
+              <QrCode :size="14" />
+              二维码
+            </el-button>
+            <el-button size="small" text type="danger" @click="removeExport(row)">
+              <Trash2 :size="14" />
+              删除
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <p class="export-footnote wb-muted">
+        手机扫码后直接下载该文件，用拾页打开即可导入。同一天重复导出会覆盖同名文件。
+      </p>
+    </el-drawer>
+
+    <el-dialog v-model="qrVisible" title="扫码下载" width="400px" append-to-body>
+      <div class="qr-box" v-loading="qrLoading">
+        <img v-if="qrDataUrl" :src="qrDataUrl" class="qr-image" alt="下载二维码" />
+        <p class="qr-file wb-mono">{{ qrFile?.name }}</p>
+        <p class="qr-url wb-mono">{{ qrUrl }}</p>
+      </div>
+      <template #footer>
+        <el-button :loading="qrLoading" @click="buildQr">
+          <RotateCcw :size="14" />
+          重新生成
+        </el-button>
+        <el-button type="primary" @click="copyQrUrl">复制链接</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -703,5 +981,101 @@ void databases.run()
     width: 100% !important;
     max-width: 320px;
   }
+}
+
+/* ---------------- 数据导出抽屉 ---------------- */
+.database-head__right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 10px;
+}
+
+.export-toolbar {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.export-source {
+  flex: 1;
+  min-width: 0;
+}
+
+.export-hint {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.export-hint code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--wb-neutral-soft);
+  font-size: 11px;
+}
+
+.export-alert {
+  margin-bottom: 12px;
+}
+
+.export-address {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.export-address__label {
+  font-size: 12px;
+  color: var(--wb-text-muted);
+  white-space: nowrap;
+}
+
+.export-address__select {
+  /* 选项标签带「（当前访问地址）」后缀，宽度留够，窄屏再收缩 */
+  width: 360px;
+  max-width: 100%;
+}
+
+.export-table {
+  width: 100%;
+}
+
+.export-footnote {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-height: 280px;
+  justify-content: center;
+}
+
+.qr-image {
+  width: 240px;
+  height: 240px;
+  border-radius: 10px;
+  border: 1px solid var(--wb-border);
+  background: #fff;
+}
+
+.qr-file {
+  margin: 0;
+  font-size: 12px;
+}
+
+.qr-url {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  text-align: center;
+  word-break: break-all;
+  color: var(--wb-text-muted);
 }
 </style>
