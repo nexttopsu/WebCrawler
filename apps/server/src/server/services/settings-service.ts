@@ -36,6 +36,7 @@ export const SETTING_KEYS = {
   taskRateLimitMs: 'task.rateLimitMs',
   taskRetries: 'task.retries',
   taskMaxDurationMs: 'task.maxDurationMs',
+  keepRawHtml: 'article.keepRawHtml',
   browserHeadless: 'browser.headless',
   logLevel: 'log.level',
   logRetentionDays: 'log.retentionDays',
@@ -128,6 +129,15 @@ const DEFINITIONS: Definition[] = [
     description: '超过后任务被判为超时失败，只对新建任务生效。',
   },
   {
+    key: SETTING_KEYS.keepRawHtml,
+    label: '保留原始 HTML',
+    group: 'article',
+    control: 'switch',
+    effect: 'immediate',
+    description:
+      '采集成功时把详情页整页 HTML 一并入库，单篇上限 512 KB。默认关闭：整页原文约占文章数据一半体积，只在排查提取规则时才有价值。关闭后原始 HTML 仍会为「详情校验失败」的文章保留一份，作为诊断快照。',
+  },
+  {
     key: SETTING_KEYS.browserHeadless,
     label: '浏览器无头模式',
     group: 'browser',
@@ -192,6 +202,7 @@ export interface SettingDefaults {
   taskRateLimitMs: number
   taskRetries: number
   taskMaxDurationMs: number
+  keepRawHtml: boolean
   browserHeadless: boolean
   logLevel: LogLevel
   logRetentionDays: number
@@ -208,6 +219,7 @@ let defaults: SettingDefaults = {
   taskRateLimitMs: 300,
   taskRetries: 1,
   taskMaxDurationMs: 30 * 60 * 1000,
+  keepRawHtml: false,
   browserHeadless: true,
   logLevel: 'info',
   logRetentionDays: 30,
@@ -226,6 +238,7 @@ export function setSettingDefaults(config: AppConfig): void {
     taskRateLimitMs: config.taskRateLimitMs,
     taskRetries: 1,
     taskMaxDurationMs: 30 * 60 * 1000,
+    keepRawHtml: false,
     browserHeadless: true,
     logLevel: config.logLevel,
     logRetentionDays: 30,
@@ -258,6 +271,8 @@ function coerceValue(key: SettingKey, raw: string): string | number | boolean | 
       return parsed.success ? parsed.data : null
     }
     case SETTING_KEYS.browserHeadless:
+      return raw === 'true' || raw === '1'
+    case SETTING_KEYS.keepRawHtml:
       return raw === 'true' || raw === '1'
     case SETTING_KEYS.defaultProxyId: {
       const parsed = INTEGER_COERCE.safeParse(raw)
@@ -327,6 +342,10 @@ export function getSettings(): SettingValues {
       read(SETTING_KEYS.browserHeadless) === null
         ? defaults.browserHeadless
         : read(SETTING_KEYS.browserHeadless) === true,
+    keepRawHtml:
+      read(SETTING_KEYS.keepRawHtml) === null
+        ? defaults.keepRawHtml
+        : read(SETTING_KEYS.keepRawHtml) === true,
     logLevel: (() => {
       const value = read(SETTING_KEYS.logLevel)
       return value === 'debug' || value === 'info' || value === 'warn' || value === 'error'
@@ -365,6 +384,7 @@ const patchSchema = z
     [SETTING_KEYS.taskRateLimitMs]: z.number().int().min(0).max(60_000).optional(),
     [SETTING_KEYS.taskRetries]: z.number().int().min(0).max(5).optional(),
     [SETTING_KEYS.taskMaxDurationMs]: z.number().int().min(60_000).max(86_400_000).optional(),
+    [SETTING_KEYS.keepRawHtml]: z.boolean().optional(),
     [SETTING_KEYS.browserHeadless]: z.boolean().optional(),
     [SETTING_KEYS.logLevel]: z.enum(['debug', 'info', 'warn', 'error']).optional(),
     [SETTING_KEYS.logRetentionDays]: z.number().int().min(0).max(365).optional(),
@@ -489,9 +509,14 @@ export function applySettings(values: SettingValues, context: ApplyContext): str
     applied.push(SETTING_KEYS.logRetentionDays)
   }
 
-  // 时区、默认代理、无头模式没有独立的运行时对象可写：调用方每次都实时读
-  // `getSettings()`（保存时已失效缓存），因此对之后启动的浏览器即时生效。
-  applied.push(SETTING_KEYS.timeZone, SETTING_KEYS.defaultProxyId, SETTING_KEYS.browserHeadless)
+  // 时区、默认代理、无头模式、原始 HTML 保留都没有独立的运行时对象可写：调用方每次都实时读
+  // `getSettings()`（保存时已失效缓存），因此对之后启动的浏览器 / 之后的入库即时生效。
+  applied.push(
+    SETTING_KEYS.timeZone,
+    SETTING_KEYS.defaultProxyId,
+    SETTING_KEYS.browserHeadless,
+    SETTING_KEYS.keepRawHtml,
+  )
   return applied
 }
 
@@ -513,6 +538,8 @@ function currentValue(key: SettingKey, values: SettingValues): string | number |
       return values.taskRetries
     case SETTING_KEYS.taskMaxDurationMs:
       return values.taskMaxDurationMs
+    case SETTING_KEYS.keepRawHtml:
+      return values.keepRawHtml
     case SETTING_KEYS.browserHeadless:
       return values.browserHeadless
     case SETTING_KEYS.logLevel:
@@ -542,6 +569,8 @@ function defaultValue(key: SettingKey): string | number | boolean | null {
       return defaults.taskRetries
     case SETTING_KEYS.taskMaxDurationMs:
       return defaults.taskMaxDurationMs
+    case SETTING_KEYS.keepRawHtml:
+      return defaults.keepRawHtml
     case SETTING_KEYS.browserHeadless:
       return defaults.browserHeadless
     case SETTING_KEYS.logLevel:

@@ -146,7 +146,12 @@ export const articleFields = {
   summary: 'TEXT',
   /** 正文；规则 content 配成 html 类型时含清洗后的 HTML 标签 */
   content: 'TEXT',
-  /** 抓取到的原始 HTML，供「原始数据」查看 */
+  /**
+   * 详情页整页原始 HTML（上限 512 KB），供「原始 HTML」查看与失败诊断。
+   *
+   * 默认不写入：整页原文约占文章数据一半体积，只在设置 `article.keepRawHtml`
+   * 打开时为采集成功的文章写入；详情校验失败的文章总会留一份诊断快照。
+   */
   rawHtml: 'TEXT',
   coverUrl: 'TEXT',
   /** 规则中未映射到标准字段的其余字段（JSON） */

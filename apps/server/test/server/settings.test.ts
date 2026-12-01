@@ -37,6 +37,7 @@ describe('系统设置', () => {
         'task.rateLimitMs',
         'task.retries',
         'task.maxDurationMs',
+        'article.keepRawHtml',
         'browser.headless',
         'log.level',
         'log.retentionDays',

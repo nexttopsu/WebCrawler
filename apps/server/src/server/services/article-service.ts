@@ -19,6 +19,17 @@ import { keywordField, likePattern, paginationFields, runRawList, toPage } from 
 
 /** 原始 HTML 的存储上限：超过 512 KB 只保留前 512 KB，避免单篇文章撑爆数据库。 */
 const RAW_HTML_MAX = 512 * 1024
+/**
+ * 按 UTF-8 字节截断，而不是按 `String.prototype.slice` 的 UTF-16 码元。
+ *
+ * 中文在 UTF-8 里占 3 字节，按码元截断会让「512 KB 上限」实际落库到 ~1.5 MB。
+ * 截断点可能落在多字节字符中间，去掉末尾被截坏的替换字符即可。
+ */
+export function truncateUtf8(value: string, maxBytes: number): string {
+  const buffer = Buffer.from(value, 'utf8')
+  if (buffer.length <= maxBytes) return value
+  return buffer.subarray(0, maxBytes).toString('utf8').replace(/\uFFFD$/, '')
+}
 /** 扩展字段 JSON 上限。 */
 const EXTRA_MAX = 16 * 1024
 /** 批量删除单次上限。 */
@@ -120,6 +131,7 @@ export function saveCrawledArticle(
     siteId: number
     categoryId: number | null
     taskId: number | null
+    /** 整页原始 HTML；由调用方按「保留原始 HTML」设置决定是否传入，服务层只负责写 */
     rawHtml?: string | null
   },
   options: SaveArticleOptions = {},
@@ -156,7 +168,8 @@ export function saveCrawledArticle(
     extra: clampJson(metadata),
     // 完整详情一次采出来的文章，详情状态直接记为已采集
     detailStatus: ArticleDetailStatus.COLLECTED,
-    ...(input.rawHtml ? { rawHtml: input.rawHtml.slice(0, RAW_HTML_MAX) } : {}),
+    // 未传原文就写 null：重新采集时把上次留下的旧原文 / 失败快照一并清掉
+    rawHtml: input.rawHtml ? truncateUtf8(input.rawHtml, RAW_HTML_MAX) : null,
   }
 
   const existing = models.article.findOne({ url })
@@ -255,7 +268,15 @@ export function applyArticleDetail(input: {
   siteId: number
   categoryId: number | null
   taskId: number | null
+  /** 同 saveCrawledArticle：只在调用方决定保留整页原文时传入 */
   rawHtml?: string | null
+  /**
+   * 采集成功且不保留原文时置空旧的 `rawHtml`。
+   *
+   * 典型场景：上一次校验失败留了诊断快照，这次补采成功，快照就该清掉，
+   * 否则「默认不存原文」的库里会残留一堆历史快照。
+   */
+  clearRawHtml?: boolean
 }): DetailArticleOutcome {
   const models = getModels()
   const url = normalizeArticleUrl(input.article.url)
@@ -277,9 +298,30 @@ export function applyArticleDetail(input: {
   models.article.update(existing.id, {
     ...merged,
     detailStatus: ArticleDetailStatus.COLLECTED,
-    ...(input.rawHtml ? { rawHtml: input.rawHtml.slice(0, RAW_HTML_MAX) } : {}),
+    ...(input.rawHtml
+      ? { rawHtml: truncateUtf8(input.rawHtml, RAW_HTML_MAX) }
+      : input.clearRawHtml
+        ? { rawHtml: null }
+        : {}),
   })
   return { status: 'updated', articleId: existing.id }
+}
+
+/**
+ * 详情采集失败时保存一份原始 HTML 作为诊断快照。
+ *
+ * 成功采集默认不再保存整页原文（占库体积一半且只有「原始 HTML」调试页会看），
+ * 但失败的文章需要能回溯「页面到底长什么样」，所以这里单独留一条通道：
+ * 只写 `rawHtml`，不改其他字段与 `detailStatus`（失败状态由调用方维护）。
+ *
+ * @returns 是否写入了快照（文章不存在或 HTML 为空时返回 false）
+ */
+export function saveArticleRawHtmlForDebug(articleId: number, html: string | null | undefined): boolean {
+  if (!html) return false
+  const models = getModels()
+  if (!models.article.exists({ id: articleId })) return false
+  models.article.update(articleId, { rawHtml: truncateUtf8(html, RAW_HTML_MAX) })
+  return true
 }
 
 /**

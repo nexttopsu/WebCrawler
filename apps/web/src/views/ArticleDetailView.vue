@@ -2,7 +2,8 @@
 /**
  * 文章详情。
  *
- * 正文按采集规则输出（content 配成 html 时含清洗后的 HTML 标签）；原始 HTML 来自 rawHtml（服务端原样返回，查看时只读）。
+ * 正文按采集规则输出（content 配成 html 时含清洗后的 HTML 标签）；原始 HTML 来自 rawHtml。
+ * 整页原文默认不入库（可用「设置 → 文章入库 → 保留原始 HTML」开启），只有详情校验失败的文章会留一份诊断快照。
  */
 import { computed, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -284,7 +285,12 @@ const jsonValue = computed(() => {
             :max-height="560"
             show-line-numbers
           />
-          <EmptyState v-else compact title="没有原始 HTML" description="历史数据可能只保留了抽取后的字段" />
+          <EmptyState
+            v-else
+            compact
+            title="没有原始 HTML"
+            description="默认不保存整页原文（可用「设置 → 文章入库 → 保留原始 HTML」开启）；详情校验失败的文章会保留一份诊断快照"
+          />
         </div>
 
         <div v-show="tab === 'json'" class="tab-panel">

@@ -147,8 +147,9 @@ describe('采集任务', () => {
     // 规则未映射封面时允许为空，不再回退正文首图
     expect(detailArticle.body.data.coverUrl).toBeNull()
 
+    // 整页原文默认不入库（设置 article.keepRawHtml 才会保存），未保存时返回空串
     const raw = await call(app, `/api/articles/${first.id}/raw`)
-    expect(raw.body.data.html).toContain('article-title')
+    expect(raw.body.data.html).toBe('')
   })
 
   it('增量任务：已采集的 URL 全部跳过，文章数不变', async () => {

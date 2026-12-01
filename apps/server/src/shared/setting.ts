@@ -8,7 +8,7 @@
  */
 
 /** 设置分组，用于前端分栏。 */
-export type SettingGroup = 'task' | 'request' | 'browser' | 'log' | 'system'
+export type SettingGroup = 'task' | 'request' | 'article' | 'browser' | 'log' | 'system'
 
 /** 生效方式。 */
 export type SettingEffect = 'immediate' | 'new-task' | 'restart' | 'readonly'

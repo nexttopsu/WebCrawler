@@ -49,6 +49,7 @@ import {
   listArticlesForDetailCollect,
   listArticlesForDetailCollectByIds,
   markArticleDetailFailed,
+  saveArticleRawHtmlForDebug,
   saveCrawledArticle,
   saveListArticle,
   findArticleIdByUrl,
@@ -683,7 +684,8 @@ export class TaskExecutor {
             siteId: snapshot.siteId,
             categoryId: category.categoryId > 0 ? category.categoryId : null,
             taskId,
-            rawHtml: page.html,
+            // 整页原文约占文章数据一半体积，默认不落库；需要排错时在设置里打开
+            rawHtml: getSettings().keepRawHtml ? page.html : undefined,
           },
           {
             ...(input.publishedAfter ? { articleTimeAfter: input.publishedAfter } : {}),
@@ -1058,6 +1060,8 @@ export class TaskExecutor {
 
         if (!result.article) {
           const message = result.errors.join('；') || '数据校验未通过'
+          // 校验失败的文章留一份整页快照，便于回溯「页面到底长什么样」
+          saveArticleRawHtmlForDebug(input.articleId, page.html)
           markArticleDetailFailed(link.url)
           writeLog({
             taskId,
@@ -1072,12 +1076,15 @@ export class TaskExecutor {
           return { status: 'failed', reason: `「${link.title ?? link.url}」校验失败：${message}` }
         }
 
+        const keepRawHtml = getSettings().keepRawHtml
         const outcome = applyArticleDetail({
           article: result.article,
           siteId: snapshot.siteId,
           categoryId: category.categoryId > 0 ? category.categoryId : null,
           taskId,
-          rawHtml: page.html,
+          // 同上：仅在设置开启时保留整页原文；不保留时顺手清掉上次失败留下的诊断快照
+          rawHtml: keepRawHtml ? page.html : undefined,
+          clearRawHtml: !keepRawHtml,
         })
         return { status: 'success', reason: outcome.reason ?? '' }
       } catch (error) {
