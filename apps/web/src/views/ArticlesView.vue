@@ -360,7 +360,7 @@ void loadCategoryTree()
     </PageHeader>
 
     <FilterBar :active="list.isFiltered()" @reset="list.reset()">
-      <SearchBar v-model="list.filters.keyword" placeholder="搜索标题、正文或作者" :width="260" @search="list.search()" />
+      <SearchBar v-model="list.filters.keyword" placeholder="搜索标题" :width="260" @search="list.search()" />
       <el-select
         v-model="list.filters.siteId"
         placeholder="全部网站"

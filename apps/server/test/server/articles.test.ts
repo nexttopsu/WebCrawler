@@ -98,6 +98,10 @@ describe('文章管理', () => {
     expect(keyword.body.data.total).toBe(1)
     expect(keyword.body.data.items[0].title).toBe('轨道交通报道')
 
+    // 关键词只匹配标题：正文 / 摘要里出现的不算
+    const contentOnly = await call(app, '/api/articles?keyword=试运行')
+    expect(contentOnly.body.data.total).toBe(0)
+
     const filtered = await call(app, `/api/articles?siteId=${site.id}&categoryId=${category.id}`)
     expect(filtered.body.data.total).toBe(3)
 

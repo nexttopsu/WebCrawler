@@ -455,9 +455,9 @@ export function listArticlesForCollect(options: {
     params.push(options.categoryId)
   }
   if (options.keyword) {
-    const pattern = likePattern(options.keyword)
-    conditions.push("(t.title LIKE ? ESCAPE '\\' OR t.summary LIKE ? ESCAPE '\\')")
-    params.push(pattern, pattern)
+    // 与列表页的 keyword 语义保持一致：只匹配标题
+    conditions.push("t.title LIKE ? ESCAPE '\\'")
+    params.push(likePattern(options.keyword))
   }
 
   const limit = Math.min(Math.max(1, options.limit ?? 200), 500)
@@ -556,11 +556,9 @@ function buildWhere(query: Omit<ArticleListQuery, 'page' | 'pageSize' | 'sort' |
     params.push(query.detailStatus)
   }
   if (query.keyword) {
-    conditions.push(
-      "(t.title LIKE ? ESCAPE '\\' OR t.summary LIKE ? ESCAPE '\\' OR t.content LIKE ? ESCAPE '\\')",
-    )
-    const pattern = likePattern(query.keyword)
-    params.push(pattern, pattern, pattern)
+    // 只匹配标题：正文列数据量大，扫 content 会让列表查询明显变慢
+    conditions.push("t.title LIKE ? ESCAPE '\\'")
+    params.push(likePattern(query.keyword))
   }
   if (query.articleTimeFrom) {
     conditions.push('t.articleTime >= ?')
