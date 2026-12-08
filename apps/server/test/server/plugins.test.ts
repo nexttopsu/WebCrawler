@@ -6,6 +6,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { H3 } from 'h3'
+import { builtinPlugins } from '../../src/plugins/index.js'
 import { createApp } from '../../src/server/app.js'
 import { loadConfig } from '../../src/server/config.js'
 import { createLogger } from '../../src/server/lib/logger.js'
@@ -26,15 +27,18 @@ describe('插件管理', () => {
     const { status, body } = await call(app, '/api/plugins')
 
     expect(status).toBe(200)
-    expect(body.data.total).toBe(6)
-    expect(body.data.items.map((item: { pluginId: string }) => item.pluginId)).toEqual([
-      'cntc-eyxw-news',
-      'demo-fixture',
-      'example-flow-news',
-      'example-parser-clean',
-      'generic-cover-download',
-      'parser-content-plaintext',
-    ])
+    expect(body.data.total).toBe(builtinPlugins.length)
+    // 只断言内置插件都在，不锁死清单：用户自己加的插件不该让测试变红
+    expect(body.data.items.map((item: { pluginId: string }) => item.pluginId)).toEqual(
+      expect.arrayContaining([
+        'cntc-eyxw-news',
+        'demo-fixture',
+        'example-flow-news',
+        'example-parser-clean',
+        'generic-cover-download',
+        'parser-content-plaintext',
+      ]),
+    )
 
     const demo = body.data.items.find((item: { pluginId: string }) => item.pluginId === 'demo-fixture')
     expect(demo).toMatchObject({

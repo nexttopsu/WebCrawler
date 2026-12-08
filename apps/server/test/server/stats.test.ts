@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { H3 } from 'h3'
 import { getDatabaseContext, getModels } from '../../src/database/index.js'
+import { builtinPlugins } from '../../src/plugins/index.js'
 import { call, createCategory, createSite, startTestApp, stopTestApp } from './helpers/app.js'
 
 /**
@@ -25,8 +26,15 @@ describe('统计概览', () => {
     expect(response.status).toBe(200)
 
     const data = response.body.data
-    // 插件是内置的，空库也有 6 个
-    expect(data.counts).toEqual({ sites: 0, categories: 0, articles: 0, tasks: 0, proxies: 0, plugins: 6 })
+    // 插件是内置的，空库也有：数量跟着内置清单走
+    expect(data.counts).toEqual({
+      sites: 0,
+      categories: 0,
+      articles: 0,
+      tasks: 0,
+      proxies: 0,
+      plugins: builtinPlugins.length,
+    })
     expect(data.today).toEqual({ articles: 0, tasks: 0 })
     expect(data.running).toEqual({ tasks: 0, pending: 0 })
     expect(data.successRate).toBeNull()

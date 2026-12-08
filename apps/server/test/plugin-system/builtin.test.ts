@@ -44,6 +44,9 @@ beforeAll(async () => {
       return { html: response.text, finalUrl: response.finalUrl, status: response.status }
     },
     proxy: null,
+    // 这里没有数据库里的站点配置，给一个空集合即可；真实解析见 site-headers.test
+    headers: {},
+    headersFor: () => ({}),
     mode: 'http',
     parser: createParser(),
     html2object: rpHtml2Object,
@@ -188,6 +191,15 @@ describe('definePlugin 的类型约束', () => {
       },
     })
     expect(flow.config.type).toBe('flow')
+
+    // 详情只产出正文也合法：标题由引擎继承列表标题
+    const detailOnly = definePlugin({
+      config: { id: 'ok-detail', name: 'ok', type: 'flow' },
+      async getDetail() {
+        return { content: '<p>正文</p>' }
+      },
+    })
+    expect(detailOnly.config.type).toBe('flow')
   })
 
   it('写错的东西编译器会拦住', () => {
@@ -208,12 +220,12 @@ describe('definePlugin 的类型约束', () => {
       },
     })
 
-    // 详情必须给标题
-    // @ts-expect-error FlowDetailResult 的 title 是必填
+    // 详情不返回标题是允许的（引擎继承列表标题），但不能返回字符串
+    // @ts-expect-error FlowDetailResult 必须是对象
     definePlugin({
       config: { id: 'bad-4', name: 'bad', type: 'flow' },
       async getDetail() {
-        return { author: '佚名' }
+        return '标题'
       },
     })
 

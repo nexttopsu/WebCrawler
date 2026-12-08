@@ -92,7 +92,7 @@ export default definePlugin({
 
   /** 列表页：入参是分页后的完整地址（首页 / Column-10_2.html …）。 */
   async getList(url, ctx) {
-    const response = await ctx.request.get(url)
+    const response = await ctx.request.get(url, { headers: ctx.headersFor(url) })
     if (!response.ok) throw new Error(`列表页请求失败：HTTP ${response.status}`)
 
     const doc = ctx.parser.parseHtml(response.text)
@@ -127,7 +127,7 @@ export default definePlugin({
 
   /** 详情页：按 URL 来源选择解析分支，均用 ctx.html2object 按 schema 解析。 */
   async getDetail(url, ctx) {
-    const response = await ctx.request.get(url)
+    const response = await ctx.request.get(url, { headers: ctx.headersFor(url) })
     if (!response.ok) throw new Error(`详情页请求失败：HTTP ${response.status}`)
 
     if (/mp\.weixin\.qq\.com/i.test(url)) {

@@ -170,6 +170,8 @@ async function downloadCover(
   }
 
   const response = await ctx.request.get(target, {
+    // 图片可能在 CDN 上：headersFor 会按域名校验，跨域自动返回空对象
+    headers: ctx.headersFor(target),
     maxBytes: IMAGE_MAX_BYTES,
     retries: 1,
     throwOnHttpError: true,

@@ -137,6 +137,23 @@ export interface PluginContext {
    * 需要进详情页或调接口时再调。
    */
   fetchPage: (url: string) => Promise<PluginFetchedPage>
+  /**
+   * 本次运行给 `context.url` 用的生效请求头，已按站点域名校验。
+   *
+   * 合并顺序与引擎一致：站点级 < 规则 `request.headers` < 本次运行选项。
+   * **目标地址不属于站点域名时返回 `{}`** —— 站点 Cookie 只发给站点自己的域，
+   * 插件里抓第三方域（微信公众号、图片 CDN）时不会误带。
+   *
+   * ```ts
+   * const response = await ctx.request.get(url, { headers: ctx.headersFor(url) })
+   * ```
+   */
+  headers: Record<string, string>
+  /**
+   * 按**目标地址**解析生效请求头：同域返回站点级 + 规则 + 运行选项，
+   * 跨域返回 `{}`。插件用 `ctx.request` 抓任意页面时应当用它而不是 `ctx.headers`。
+   */
+  headersFor: (url: string) => Record<string, string>
   /** 本次运行使用的代理；`null` 表示直连。只读信息，发请求用 `ctx.request` 即可 */
   proxy: ProxySettings | null
   /** 本次运行的模式（测试器 / 栏目规则里选的那个） */
@@ -241,12 +258,13 @@ export interface FlowListItem {
 /** 全流程插件在详情阶段返回的一篇文章。 */
 export interface FlowDetailResult {
   /**
-   * 文章标题（必填）。
+   * 文章标题（可选）。
    *
-   * 引擎把「没有标题」视为这一篇解析失败——宁可记一条错误，
-   * 也不要往库里塞一篇没有标题的脏数据。
+   * 省略时引擎会继承列表阶段拿到的标题；两边都没有才算这一篇解析失败
+   * （记一条「缺少标题」，不往库里塞没有标题的脏数据）。
+   * 只有详情页能拿到更准确的标题时才需要返回。
    */
-  title: string
+  title?: string
   /** 页面里抽到的规范地址；省略时用列表链接的地址 */
   url?: string
   author?: string

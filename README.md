@@ -615,6 +615,7 @@ ORMlet 只接受 `TEXT` / `INTEGER` / `REAL` / `BLOB`，不支持 `NOT NULL`、`
 - **站内相对图片**：清洗阶段只拦伪协议，不把「无协议相对地址」当危险链接删掉，随后统一按文章地址转绝对路径，`upload/2026/a.jpg` 这类写法不会再丢图。
 - **设置生效**：`/api/settings` 只接受白名单键；保存后立即作用到运行时（任务并发、限速、重试、日志级别、时区、默认代理），进程重启时也会重放上次保存值。
 - **插件管理**：插件内置在 `apps/server/src/plugins/`，一个 `.ts` 文件就是插件——用 `definePlugin` 定义并 `export default` 即可，无需登记；`src/plugins/index.ts` 在进程启动时递归扫描目录（支持子目录、跳过 `_`/`.` 开头的文件）自动汇总，运行期不再读文件。类型层校验 `type` 与实现的函数是否匹配、返回值结构（`getList` 必须给 `url`，`getDetail` 必须给 `title`）；数据库只存 `pluginId + enabled` 开关，启停立即生效并持久化，改插件代码需要重启服务。
+- **插件里的请求头**：`ctx.request` 不经过引擎，站点请求头要显式传——`ctx.request.get(url, { headers: ctx.headersFor(url) })`。`headersFor` 按目标地址做域名校验并合并「站点级 < 规则 < 运行选项」，**跨域返回空对象**，抓微信公众号、图片 CDN 这类外链时不会把站点 Cookie 带过去；`ctx.headers` 是当前页面（`context.url`）的现成结果。用 `ctx.fetchPage` 则自动带头并回写 `Set-Cookie`。
 
 ### 生产构建与部署
 

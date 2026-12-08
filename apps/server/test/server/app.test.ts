@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { H3 } from 'h3'
 import { closeDatabase, initDatabase } from '../../src/database/index.js'
+import { builtinPlugins } from '../../src/plugins/index.js'
 import { createApp } from '../../src/server/app.js'
 import { loadConfig } from '../../src/server/config.js'
 import { createLogger } from '../../src/server/lib/logger.js'
@@ -62,17 +63,24 @@ describe('GET /api/system/info', () => {
       'core',
       'plugin-system',
     ])
-    // 插件内置，启动时全部注册
-    expect(body.data.plugins.registered).toBe(6)
-    expect(body.data.plugins.items.map((item: { id: string }) => item.id)).toEqual([
-      'cntc-eyxw-news',
-      'demo-fixture',
-      'example-flow-news',
-      'example-parser-clean',
-      'generic-cover-download',
-      'parser-content-plaintext',
-    ])
-    expect(body.data.plugins.items[0].source).toBe('src/plugins/cntc/eyxw-news.ts')
+    // 插件内置，启动时全部注册（数量跟着内置清单走，加插件不用改测试）
+    expect(body.data.plugins.registered).toBe(builtinPlugins.length)
+    // 只断言内置插件都在，不锁死清单：用户自己加的插件不该让测试变红
+    expect(body.data.plugins.items.map((item: { id: string }) => item.id)).toEqual(
+      expect.arrayContaining([
+        'cntc-eyxw-news',
+        'demo-fixture',
+        'example-flow-news',
+        'example-parser-clean',
+        'generic-cover-download',
+        'parser-content-plaintext',
+      ]),
+    )
+    // 按 id 取来源：插件清单会随内置插件增减，不依赖数组下标
+    const cntc = body.data.plugins.items.find(
+      (item: { id: string }) => item.id === 'cntc-eyxw-news',
+    )
+    expect(cntc.source).toBe('src/plugins/cntc/eyxw-news.ts')
     expect(body.data.verbose).toBeUndefined()
   })
 

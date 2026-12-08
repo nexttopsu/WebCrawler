@@ -20,7 +20,7 @@ export default definePlugin({
 
   /** 列表页：入参是分页后的完整地址（如 https://example.com/news?page=2）。 */
   async getList(url, ctx) {
-    const response = await ctx.request.get(url)
+    const response = await ctx.request.get(url, { headers: ctx.headersFor(url) })
     if (!response.ok) throw new Error(`列表页请求失败：HTTP ${response.status}`)
 
     const doc = ctx.parser.parseHtml(response.text)
@@ -52,7 +52,7 @@ export default definePlugin({
 
   /** 详情页：入参是文章地址，返回字段对象。 */
   async getDetail(url, ctx) {
-    const response = await ctx.request.get(url)
+    const response = await ctx.request.get(url, { headers: ctx.headersFor(url) })
     if (!response.ok) throw new Error(`详情页请求失败：HTTP ${response.status}`)
 
     const doc = ctx.parser.parseHtml(response.text)

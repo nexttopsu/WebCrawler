@@ -56,7 +56,7 @@ import {
 } from './article-service.js'
 import { assertProxyUsable, findSiteOrThrow, proxyToSettings } from './common.js'
 import { lookupDebugRaw } from './debug-data-service.js'
-import { siteHeaderSource } from './site-header-service.js'
+import { resolveEffectiveHeaders, siteHeaderSource } from './site-header-service.js'
 import { writeLog } from './log-service.js'
 import { recordProxyUsage } from './proxy-stats.js'
 import { getSettings } from './settings-service.js'
@@ -146,8 +146,20 @@ function buildPluginContext(
   },
 ): PluginContext {
   const proxy = context.proxy ?? null
+  // 站点级 < 规则 < 本次运行选项，与引擎 fetchPage 同口径；跨域自动返回空对象
+  const resolveHeaders = (url: string) =>
+    resolveEffectiveHeaders({
+      site: context.site,
+      url,
+      ...(context.rule.config.request?.headers
+        ? { ruleHeaders: context.rule.config.request.headers }
+        : {}),
+      ...(context.requestOptions.headers ? { requestHeaders: context.requestOptions.headers } : {}),
+    })
   return {
     request: createScopedRequest(services.request, proxy),
+    headers: resolveHeaders(context.url),
+    headersFor: resolveHeaders,
     // 没有引擎注入时（例如单独测 runner）给出明确错误，而不是静默走 HTTP
     fetchPage:
       services.fetchPage ??

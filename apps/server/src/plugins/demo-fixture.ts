@@ -25,7 +25,7 @@ export default definePlugin({
 
   /** 列表：入参是分页后的完整地址，返回条目数组。 */
   async getList(url, ctx) {
-    const response = await ctx.request.get(url)
+    const response = await ctx.request.get(url, { headers: ctx.headersFor(url) })
     if (!response.ok) throw new Error(`列表页打不开：HTTP ${response.status}`)
 
     const doc = ctx.parser.parseHtml(response.text)
@@ -50,7 +50,7 @@ export default definePlugin({
 
   /** 详情：入参是文章地址，返回一篇文章。url 由列表链接决定，这里不用返回。 */
   async getDetail(url, ctx) {
-    const response = await ctx.request.get(url)
+    const response = await ctx.request.get(url, { headers: ctx.headersFor(url) })
     if (!response.ok) throw new Error(`详情页打不开：HTTP ${response.status}`)
 
     const doc = ctx.parser.parseHtml(response.text)
