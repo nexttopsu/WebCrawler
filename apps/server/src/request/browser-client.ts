@@ -163,6 +163,17 @@ export class BrowserClient {
       context.setDefaultTimeout(timeoutMs)
       context.setDefaultNavigationTimeout(timeoutMs)
 
+      // 站点登录态：必须在导航之前注入，否则首屏就是未登录的
+      if (options.cookies?.length) {
+        await context.addCookies(
+          options.cookies.map((item) => ({
+            name: item.name,
+            value: item.value,
+            url: options.url,
+          })),
+        )
+      }
+
       // 逐跳校验所有导航请求（含重定向、iframe）
       await context.route('**/*', async (route) => {
         const request = route.request()
@@ -308,10 +319,4 @@ export class BrowserClient {
  */
 export function createBrowserClient(options: BrowserClientOptions = {}): BrowserClient {
   return new BrowserClient(options)
-}
-
-/** 判断给定的错误是否为「浏览器未安装」，便于给出可操作的提示。 */
-export function isBrowserMissingError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error)
-  return /Executable doesn't exist|Please run the following command/i.test(message)
 }

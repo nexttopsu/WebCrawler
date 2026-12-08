@@ -48,6 +48,7 @@ import { z } from 'zod'
 import { AppError, ValidationError } from '../errors.js'
 import { assertProxyUsable, proxyToSettings } from './common.js'
 import { hasDebugRaw, lookupDebugRaw } from './debug-data-service.js'
+import { siteHeaderSource } from './site-header-service.js'
 
 /** 测试运行时依赖：统一请求客户端与 SSRF 策略。 */
 export interface TesterRuntime {
@@ -258,6 +259,8 @@ async function withBrowser<T>(
     browser,
     // 调试数据优先：网址完全匹配时直接用存档 raw，不发请求
     debugSource: lookupDebugRaw,
+    // 站点请求头与正式采集同源：规则测试器里也能带登录态试跑
+    headerSource: siteHeaderSource,
     // 解析器插件链与正式采集同一实现（列表与详情阶段都执行）
     parserPluginRunner: runtime.pluginRegistry
       ? createParserPluginRunner(runtime.pluginRegistry, runtime.request)

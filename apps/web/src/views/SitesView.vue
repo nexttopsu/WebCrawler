@@ -3,7 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Pencil, Plus, RefreshCw, Trash2, Zap } from '@lucide/vue'
-import type { ProxyDto, RuleDto, SiteConnectionTestDto, SiteDto } from '@webcrawler/shared'
+import type { HeaderItem, ProxyDto, RuleDto, SiteConnectionTestDto, SiteDto } from '@webcrawler/shared'
 import { createSite, deleteSite, getSite, listSites, patchSite, setSiteStatus, testSite } from '@/api/sites'
 import { listProxies } from '@/api/proxies'
 import { listRules } from '@/api/rules'
@@ -44,7 +44,24 @@ const form = reactive({
   status: 'active' as 'active' | 'inactive',
   defaultProxyId: null as number | null,
   defaultRuleId: null as number | null,
+  /** 站点级自定义请求头：按域名注入，Cookie 项会被响应回写 */
+  headers: [] as HeaderItem[],
 })
+
+function addHeader(): void {
+  form.headers.push({ name: '', value: '', disabled: false })
+}
+
+function removeHeader(index: number): void {
+  form.headers.splice(index, 1)
+}
+
+/** 提交前清理：名称留空的行直接丢弃（用户加了行又没填是常态）。 */
+function headerPayload(): HeaderItem[] {
+  return form.headers
+    .filter((item) => item.name.trim() !== '')
+    .map((item) => ({ name: item.name.trim(), value: item.value, disabled: item.disabled }))
+}
 
 /** 域名不再手填：实时从站点地址的主机名推导，保存时服务端会再算一次。 */
 const derivedDomain = computed(() => {
@@ -92,6 +109,7 @@ async function openCreate(): Promise<void> {
     status: 'active',
     defaultProxyId: null,
     defaultRuleId: null,
+    headers: [],
   })
   ruleOptions.value = []
   await loadOptions()
@@ -107,6 +125,7 @@ async function openEdit(row: SiteDto): Promise<void> {
     status: row.status,
     defaultProxyId: row.defaultProxyId,
     defaultRuleId: null,
+    headers: (row.headers ?? []).map((item) => ({ ...item })),
   })
   dialogVisible.value = true
   await loadOptions(row.id)
@@ -132,6 +151,7 @@ async function submit(): Promise<void> {
       description: form.description.trim() || null,
       status: form.status,
       defaultProxyId: form.defaultProxyId,
+      headers: headerPayload(),
     }
     if (editingId.value) {
       await patchSite(editingId.value, { ...payload, defaultRuleId: form.defaultRuleId })
@@ -267,7 +287,12 @@ function goCategories(row: SiteDto): void {
         <template #default="{ row }">
           <div class="site-name">
             <span class="site-name__text">{{ row.name }}</span>
-            <span class="wb-muted site-name__domain">{{ row.domain }}</span>
+            <span class="wb-muted site-name__domain">
+              {{ row.domain }}
+              <el-tag v-if="row.headers?.length" size="small" type="info" class="site-name__headers">
+                {{ row.headers.length }} 请求头
+              </el-tag>
+            </span>
           </div>
         </template>
       </el-table-column>
@@ -323,7 +348,7 @@ function goCategories(row: SiteDto): void {
       v-model="dialogVisible"
       :title="dialogTitle"
       :loading="submitting"
-      :width="560"
+      :width="720"
       description="域名由站点地址自动获取，无需单独填写；站点地址用于补全相对链接，必须带协议。"
       @submit="submit"
     >
@@ -366,6 +391,36 @@ function goCategories(row: SiteDto): void {
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.description" type="textarea" :rows="2" maxlength="200" show-word-limit />
+        </el-form-item>
+        <el-form-item label="请求头">
+          <div class="header-editor">
+            <p class="form-hint header-editor__hint">
+              按站点域名（含子域）注入请求。Cookie 项会在采集响应带回 Set-Cookie 时自动更新，
+              因此这里填的登录态会随会话滚动；停用的行既不发送也不回写。
+            </p>
+            <div v-for="(item, index) in form.headers" :key="index" class="header-row">
+              <el-input
+                v-model="item.name"
+                class="header-row__name"
+                maxlength="100"
+                placeholder="名称，如 Cookie"
+              />
+              <el-input
+                v-model="item.value"
+                class="header-row__value"
+                maxlength="8192"
+                placeholder="值，如 a=1; b=2"
+              />
+              <el-switch v-model="item.disabled" inline-prompt active-text="停" inactive-text="用" />
+              <el-button text type="danger" @click="removeHeader(index)">
+                <Trash2 :size="14" />
+              </el-button>
+            </div>
+            <el-button size="small" :disabled="form.headers.length >= 50" @click="addHeader">
+              <Plus :size="13" />
+              添加请求头
+            </el-button>
+          </div>
         </el-form-item>
       </el-form>
     </FormDialog>
@@ -432,6 +487,38 @@ function goCategories(row: SiteDto): void {
   margin-top: 4px;
   font-size: 12px;
   color: var(--wb-text-muted);
+}
+
+.header-editor {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.header-editor__hint {
+  margin: 0 0 2px;
+  line-height: 1.6;
+}
+
+.header-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.header-row__name {
+  flex: 0 0 150px;
+}
+
+.header-row__value {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.site-name__headers {
+  margin-left: 6px;
+  vertical-align: middle;
 }
 
 .link {

@@ -39,7 +39,7 @@ describe('数据库初始化', () => {
   })
 
   it('执行基线迁移并记录版本', () => {
-    expect(context.migrations.map((item) => item.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(context.migrations.map((item) => item.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
     expect(context.migrations.map((item) => item.name)).toEqual([
       'initial-indexes',
       'stage3-site-category-rule',
@@ -50,6 +50,7 @@ describe('数据库初始化', () => {
       'builtin-plugins',
       'category-hierarchy',
       'debug-sample',
+      'debug-sample-enabled',
     ])
   })
 

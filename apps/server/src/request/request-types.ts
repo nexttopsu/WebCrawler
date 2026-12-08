@@ -106,6 +106,13 @@ export interface BrowserPageOptions {
   blockResources?: boolean
   /** 额外请求头 */
   headers?: Record<string, string>
+  /**
+   * 注入到浏览器上下文的 Cookie。
+   *
+   * Chromium 不接受用 `extraHTTPHeaders` 传 Cookie（会被忽略），
+   * 必须通过 `context.addCookies()` 注入，所以这里单独给一个字段。
+   */
+  cookies?: { name: string; value: string }[]
   /** 是否截图 */
   screenshot?: boolean
   /** 是否返回页面 Cookie（用于后续请求复用会话） */

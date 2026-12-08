@@ -6,7 +6,16 @@
  *
  * 单篇失败不会中断整批采集，错误按 URL 收集，供上层写 `crawl_error`。
  */
-import type { ArticleData, ArticleLink, CrawlContext, FieldRule, ListRuleConfig, RequestMode } from '../shared/index.js'
+import type {
+  ArticleData,
+  ArticleLink,
+  CrawlContext,
+  FieldRule,
+  ListRuleConfig,
+  RequestMode,
+  SiteHeaderSource,
+} from '../shared/index.js'
+import { hostMatchesDomain, hostnameOf, parseCookiePairs } from '../shared/index.js'
 import { RequestError, RequestErrorCode, type BrowserClient, type RequestClient } from '../request/index.js'
 import { ParserError } from './errors.js'
 import { Parser, createParser } from './parser/index.js'
@@ -27,6 +36,12 @@ export interface CrawlServices {
    * 返回 null 表示没有命中，继续走真实请求。
    */
   debug: DebugRawResolver | null
+  /**
+   * 站点请求头：按站点域名匹配后注入，并把响应里的 `Set-Cookie` 回写站点配置。
+   *
+   * 同样由应用层注入（见 `site-header-service`），引擎只负责「什么时候带上、什么时候回写」。
+   */
+  headers: SiteHeaderSource | null
 }
 
 /** 调试数据命中结果：引擎拿到的「假响应」。 */
@@ -86,6 +101,8 @@ export interface CrawlEngineOptions {
   flowPluginRunner?: FlowPluginRunner
   /** 调试数据源；不传则不启用调试命中 */
   debugSource?: DebugRawResolver | null
+  /** 站点请求头来源；不传则不注入任何站点级请求头 */
+  headerSource?: SiteHeaderSource | null
 }
 
 /** 一次页面抓取的结果。 */
@@ -186,6 +203,26 @@ function asText(value: unknown): string {
   return ''
 }
 
+/** 按名称取请求头（大小写不敏感，与 HTTP 语义一致）。 */
+function headerValue(headers: Record<string, string>, name: string): string | undefined {
+  const target = name.toLowerCase()
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === target) return value
+  }
+  return undefined
+}
+
+/** 复制一份去掉某个头的请求头；浏览器模式要单独注入 Cookie，不能重复传。 */
+function omitHeader(headers: Record<string, string>, name: string): Record<string, string> {
+  const target = name.toLowerCase()
+  const result: Record<string, string> = {}
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === target) continue
+    result[key] = value
+  }
+  return result
+}
+
 /** 采集引擎。 */
 export class CrawlEngine {
   readonly services: CrawlServices
@@ -198,6 +235,7 @@ export class CrawlEngine {
       parser: options.parser ?? createParser(),
       browser: options.browser ?? null,
       debug: options.debugSource ?? null,
+      headers: options.headerSource ?? null,
     }
     this.parserPluginRunner = options.parserPluginRunner ?? null
     this.flowPluginRunner = options.flowPluginRunner ?? null
@@ -249,6 +287,16 @@ export class CrawlEngine {
     const timeoutMs =
       context.requestOptions.timeoutMs ?? context.rule.config.request?.timeoutMs ?? 15_000
 
+    const ruleRequest = context.rule.config.request
+    // 站点请求头是底座：规则与本次运行（测试器 / 任务选项）显式给的更具体，覆盖它。
+    // Cookie 由请求层的 `cookies` 参数最终决定优先级（见 HttpRequestOptions）。
+    const siteHeaders = this.services.headers?.resolve(context.site, url) ?? null
+    const requestHeaders: Record<string, string> = {
+      ...siteHeaders,
+      ...ruleRequest?.headers,
+      ...context.requestOptions.headers,
+    }
+
     if (mode === 'browser') {
       const browser = this.services.browser
       if (!browser) {
@@ -258,6 +306,12 @@ export class CrawlEngine {
         })
       }
       const ruleBrowser = context.rule.config.browser
+      // Chromium 不接受用 extraHTTPHeaders 传 Cookie，必须走 addCookies；
+      // 因此这里把 Cookie 头摘出来单独注入，其余头照常透传。
+      const cookieHeader = headerValue(requestHeaders, 'cookie')
+      const cookies = cookieHeader
+        ? parseCookiePairs(cookieHeader).map(([name, value]) => ({ name, value }))
+        : []
       const page = await browser.fetchPage({
         url,
         proxy: context.proxy,
@@ -267,8 +321,24 @@ export class CrawlEngine {
         blockResources: context.requestOptions.blockResources ?? ruleBrowser?.blockResources ?? false,
         userAgent: context.requestOptions.userAgent ?? ruleBrowser?.userAgent,
         viewport: ruleBrowser?.viewport,
+        headers: omitHeader(requestHeaders, 'cookie'),
+        cookies,
+        collectCookies: cookies.length > 0,
         signal: context.signal,
       })
+
+      // 浏览器里的登录态由 JS 维护，关闭 context 前把 Cookie 存回去，
+      // 否则下一次采集拿到的还是注入时的那份快照。
+      if (page.cookies?.length) {
+        const host = hostnameOf(url)
+        const updated = host
+          ? page.cookies
+              .filter((item) => hostMatchesDomain(host, item.domain))
+              .map((item) => `${item.name}=${item.value}`)
+          : []
+        if (updated.length > 0) this.services.headers?.recordCookies(context.site, url, updated)
+      }
+
       return {
         html: page.html,
         finalUrl: page.finalUrl,
@@ -278,9 +348,8 @@ export class CrawlEngine {
       }
     }
 
-    const ruleRequest = context.rule.config.request
     const response = await this.services.request.get(url, {
-      headers: { ...ruleRequest?.headers, ...context.requestOptions.headers },
+      headers: requestHeaders,
       query: context.requestOptions.query,
       timeoutMs,
       retries: context.requestOptions.retries ?? ruleRequest?.retries ?? 0,
@@ -292,6 +361,11 @@ export class CrawlEngine {
       proxy: context.proxy,
       signal: context.signal,
     })
+
+    // 先回写再判状态：登录跳转常常是 302 + Set-Cookie，丢了这一步会话就续不上
+    if (response.setCookies.length > 0) {
+      this.services.headers?.recordCookies(context.site, url, response.setCookies)
+    }
 
     if (!response.ok) {
       throw new RequestError(RequestErrorCode.HTTP_STATUS, `请求失败：HTTP ${response.status}`, {

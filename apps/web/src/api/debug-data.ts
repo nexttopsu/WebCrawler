@@ -1,6 +1,4 @@
 import type {
-  DebugCaptureStartInput,
-  DebugCaptureStatusDto,
   DebugContentType,
   DebugSampleDetailDto,
   DebugSampleDto,
@@ -14,7 +12,7 @@ export interface DebugSampleListParams {
   pageSize?: number
   keyword?: string
   contentType?: DebugContentType
-  overridable?: 'true' | 'false'
+  enabled?: 'true' | 'false'
 }
 
 /** 新增 / 编辑调试数据的字段。 */
@@ -24,7 +22,7 @@ export interface DebugSamplePayload {
   statusCode?: number
   contentType?: DebugContentType
   note?: string | null
-  overridable?: boolean
+  enabled?: boolean
 }
 
 /** 批量删除：给 ids（勾选）或筛选条件（至少一个）。 */
@@ -32,12 +30,12 @@ export interface DebugSampleDeleteParams {
   ids?: string
   keyword?: string
   contentType?: DebugContentType
-  overridable?: 'true' | 'false'
+  enabled?: 'true' | 'false'
 }
 
-/** 批量设置「可覆盖」：overridable 是目标值，ids / 筛选条件圈定范围（至少一个）。 */
-export interface DebugSampleOverridableParams {
-  overridable: 'true' | 'false'
+/** 批量设置「可用」：enabled 是目标值，ids / 筛选条件圈定范围（至少一个）。 */
+export interface DebugSampleEnabledParams {
+  enabled: 'true' | 'false'
   ids?: string
   keyword?: string
   contentType?: DebugContentType
@@ -73,28 +71,9 @@ export function deleteDebugSamples(params: DebugSampleDeleteParams): Promise<{ d
   return api.delete<{ deleted: number }>('/debug-data', params)
 }
 
-/** 批量设置「可覆盖」：不可覆盖的条目不会被捕获浏览器更新。 */
-export function setDebugSamplesOverridable(
-  params: DebugSampleOverridableParams,
+/** 批量设置「可用」：禁用后等同于这些数据不存在，采集与测试会跳过。 */
+export function setDebugSamplesEnabled(
+  params: DebugSampleEnabledParams,
 ): Promise<{ updated: number }> {
-  return api.patch<{ updated: number }>('/debug-data/overridable', undefined, { params })
-}
-
-/* ------------------------------- 捕获浏览器 ------------------------------- */
-
-/** 捕获浏览器状态（页面每 2s 轮询一次）。 */
-export function getDebugCaptureStatus(): Promise<DebugCaptureStatusDto> {
-  return api.get<DebugCaptureStatusDto>('/debug-data/capture/status')
-}
-
-/** 启动捕获浏览器：浏览器在服务端机器上打开，访问的网页自动入库。 */
-export function startDebugCapture(
-  input: DebugCaptureStartInput = {},
-): Promise<DebugCaptureStatusDto> {
-  return api.post<DebugCaptureStatusDto>('/debug-data/capture/start', input)
-}
-
-/** 停止捕获浏览器（幂等）。 */
-export function stopDebugCapture(): Promise<DebugCaptureStatusDto> {
-  return api.post<DebugCaptureStatusDto>('/debug-data/capture/stop')
+  return api.patch<{ updated: number }>('/debug-data/enabled', undefined, { params })
 }

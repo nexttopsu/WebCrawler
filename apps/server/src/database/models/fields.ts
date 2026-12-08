@@ -27,6 +27,12 @@ export const siteFields = {
   defaultRuleId: 'INTEGER',
   status: 'TEXT',
   description: 'TEXT',
+  /**
+   * 站点级自定义请求头（JSON 数组：`[{ name, value, disabled }]`）。
+   *
+   * 采集时按站点域名匹配后注入请求；Cookie 项会在响应带回 `Set-Cookie` 时自动回写。
+   */
+  headers: 'TEXT',
 } as const satisfies ModelFields
 export type SiteFields = typeof siteFields
 export type SiteRow = ModelRow<SiteFields>

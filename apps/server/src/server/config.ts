@@ -1,5 +1,4 @@
-import { resolve } from 'node:path'
-import { getDataDir, resolveDatabaseFile, type DatabaseFileSource } from './lib/database-registry.js'
+import { resolveDatabaseFile, type DatabaseFileSource } from './lib/database-registry.js'
 
 export const APP_NAME = 'WebCrawler'
 export const APP_VERSION = '0.8.0'
@@ -17,13 +16,6 @@ export interface AppConfig {
   databaseFile: string
   /** databaseFile 的来源，用于界面提示环境变量覆盖 */
   databaseFileSource: DatabaseFileSource
-  /**
-   * 捕获浏览器的用户数据目录（Chromium profile）。
-   *
-   * 持久化目录让登录态 / Cookie 跨会话保留，才能抓到需要登录的页面；
-   * 删掉目录即回到干净的浏览器。
-   */
-  debugCaptureProfileDir: string
   /** CORS 允许的来源：`'*'` 或白名单 */
   corsOrigins: '*' | string[]
   logLevel: LogLevel
@@ -121,8 +113,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     port: parsePort(env.PORT),
     databaseFile: database.file,
     databaseFileSource: database.source,
-    debugCaptureProfileDir:
-      env.DEBUG_CAPTURE_PROFILE_DIR?.trim() || resolve(getDataDir(env), 'capture-profile'),
     corsOrigins: parseOrigins(env.CORS_ORIGIN),
     logLevel: parseLogLevel(env.LOG_LEVEL),
     allowPrivateNetwork: parseBoolean(env.ALLOW_PRIVATE_NETWORK),

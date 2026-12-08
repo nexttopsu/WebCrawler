@@ -13,7 +13,6 @@ import { createDatabaseFile } from '../lib/database-create.js'
 import { requestRestart } from '../lib/restart.js'
 import { parseBody } from '../lib/validation.js'
 import { BadRequestError, ConflictError, ValidationError } from '../errors.js'
-import { getDebugCaptureStatus } from '../services/debug-capture-service.js'
 import type { ServiceDeps } from './deps.js'
 import type { ApiRoute } from './types.js'
 
@@ -118,10 +117,9 @@ export function databaseRoutes(deps: ServiceDeps): ApiRoute[] {
         const busy =
           deps.runtime.activeCount > 0 ||
           deps.runtime.queuedCount > 0 ||
-          deps.scheduler.inFlight > 0 ||
-          getDebugCaptureStatus().state === 'running'
+          deps.scheduler.inFlight > 0
         if (busy) {
-          throw new ConflictError('正在采集、调度或捕获调试数据，请等待完成后再切换数据库')
+          throw new ConflictError('正在采集或调度运行中，请等待完成后再切换数据库')
         }
 
         writeSelectedName(name)

@@ -56,6 +56,7 @@ import {
 } from './article-service.js'
 import { assertProxyUsable, findSiteOrThrow, proxyToSettings } from './common.js'
 import { lookupDebugRaw } from './debug-data-service.js'
+import { siteHeaderSource } from './site-header-service.js'
 import { writeLog } from './log-service.js'
 import { recordProxyUsage } from './proxy-stats.js'
 import { getSettings } from './settings-service.js'
@@ -340,6 +341,8 @@ export class TaskExecutor {
       browser,
       // 调试数据优先：网址完全匹配时直接用存档 raw，不发请求（见 debug-data-service）
       debugSource: lookupDebugRaw,
+      // 站点级请求头（含登录 Cookie）：按域名匹配注入，响应 Set-Cookie 回写站点配置
+      headerSource: siteHeaderSource,
       parserPluginRunner: this.deps.pluginRegistry
         ? createParserPluginRunner(this.deps.pluginRegistry, this.deps.request)
         : undefined,

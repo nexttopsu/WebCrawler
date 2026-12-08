@@ -1,5 +1,6 @@
 import type { CrawlRuleConfig } from './crawl.js'
 import type { CrawlRuleStatus, SiteStatus } from './domain.js'
+import type { HeaderItem } from './request-header.js'
 
 /**
  * 管理 API 的数据传输对象。
@@ -35,6 +36,13 @@ export interface SiteDto {
   defaultProxyId: number | null
   status: SiteStatus
   description: string | null
+  /**
+   * 站点级自定义请求头。
+   *
+   * 采集时按站点域名（含子域）匹配后注入；Cookie 项会在响应带回
+   * `Set-Cookie` 时自动回写，因此这里读到的是「当前会话值」。
+   */
+  headers: HeaderItem[]
   createdAt: string
   updatedAt: string
 }

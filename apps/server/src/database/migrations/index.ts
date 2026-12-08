@@ -8,6 +8,7 @@ import { migration006SingleFilePlugins } from './006-single-file-plugins.js'
 import { migration007BuiltinPlugins } from './007-builtin-plugins.js'
 import { migration008CategoryHierarchy } from './008-category-hierarchy.js'
 import { migration009DebugSample } from './009-debug-sample.js'
+import { migration010DebugSampleEnabled } from './010-debug-sample-enabled.js'
 import type { AppliedMigration, Migration } from './types.js'
 
 export type { AppliedMigration, Migration } from './types.js'
@@ -25,6 +26,7 @@ export const migrations: readonly Migration[] = [
   migration007BuiltinPlugins,
   migration008CategoryHierarchy,
   migration009DebugSample,
+  migration010DebugSampleEnabled,
 ]
 
 const CREATE_MIGRATIONS_TABLE = `

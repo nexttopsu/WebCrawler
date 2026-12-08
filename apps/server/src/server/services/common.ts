@@ -1,6 +1,8 @@
 import { getModels, type CategoryRow, type CrawlRuleRow, type ProxyRow, type SiteRow } from '../../database/index.js'
 import {
   createDefaultRuleConfig,
+  normalizeHeaderItems,
+  parseHeaderItems,
   type CategoryDto,
   type CrawlRuleConfig,
   type ProxySettings,
@@ -143,6 +145,7 @@ export function toSiteDto(row: SiteRow): SiteDto {
     defaultProxyId: row.defaultProxyId,
     status: row.status === 'inactive' ? 'inactive' : 'active',
     description: row.description,
+    headers: normalizeHeaderItems(parseHeaderItems(row.headers)),
     createdAt: row.createdAt ?? '',
     updatedAt: row.updatedAt ?? '',
   }

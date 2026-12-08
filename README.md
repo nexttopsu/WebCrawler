@@ -188,7 +188,6 @@ pnpm --filter @webcrawler/core demo:crawl
 | `PORT` | `3000` | 监听端口 |
 | `DATABASE_FILE` | `<项目根>/database/webcrawler.db` | SQLite 文件，父目录自动创建 |
 | `WEBCRAWLER_DATA_DIR` | `<项目根>/database` | 数据库目录。目录内所有 `.db` / `.sqlite` 文件都会出现在设置页的库列表中；`current.txt` 保存当前选中的文件名 |
-| `DEBUG_CAPTURE_PROFILE_DIR` | `<项目根>/database/capture-profile` | 捕获浏览器的 Chromium 用户目录（登录态 / Cookie 持久化），删掉即回到干净浏览器 |
 | `CORS_ORIGIN` | `*` | `*` 或逗号分隔来源白名单 |
 | `LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
 | `NODE_ENV` | `development` | `production` 时隐藏 500 的原始错误信息 |
@@ -209,7 +208,7 @@ pnpm --filter @webcrawler/core demo:crawl
 2. `database/current.txt` 中记录的文件名；
 3. 默认 `database/webcrawler.db`。
 
-`database/current.txt` 只存文件名（例如 `backup.db`），不存路径。指针缺失、内容损坏或指向的文件不存在时，会自动回退到默认库 `webcrawler.db`。数据目录中所有 `.db` / `.sqlite` / `.sqlite3` 文件都会出现在「系统设置 → 数据库文件」列表中；选择后服务端原子更新指针文件并重启生效。若正在采集、调度触发中或正在捕获调试数据，切换请求会返回 409。
+`database/current.txt` 只存文件名（例如 `backup.db`），不存路径。指针缺失、内容损坏或指向的文件不存在时，会自动回退到默认库 `webcrawler.db`。数据目录中所有 `.db` / `.sqlite` / `.sqlite3` 文件都会出现在「系统设置 → 数据库文件」列表中；选择后服务端原子更新指针文件并重启生效。若正在采集或调度触发中，切换请求会返回 409。
 
 设置页也支持直接新建数据库：输入名称后创建一个带完整表结构（含全部迁移）的空库，它会出现在列表中，选中并重启即可使用。新建不影响当前正在使用的库。
 
@@ -279,9 +278,7 @@ pnpm --filter @webcrawler/core demo:crawl
 | GET / POST | `/api/debug-data` | 调试数据列表（`keyword`/`contentType`/`enabled`，**不返回 raw**，只给 `rawSize`）/ 新增（同一网址唯一，重复 409） |
 | GET / PUT / DELETE | `/api/debug-data/:id` | 详情（含 raw）、编辑、单条删除 |
 | DELETE | `/api/debug-data` | 批量删除：`ids=1,2,3` 或按筛选条件（至少一个条件，否则 400） |
-| GET | `/api/debug-data/capture/status` | 捕获浏览器状态：`running` / `stopped`、本次统计与最近 20 条捕获（前端 2s 轮询） |
-| POST | `/api/debug-data/capture/start` | 启动捕获浏览器，`startUrl` / `includeJson` / `headless` 均可选；已有一个会话时 409 |
-| POST | `/api/debug-data/capture/stop` | 停止捕获浏览器（幂等），返回本次会话统计 |
+| PATCH | `/api/debug-data/enabled` | 批量设置可用：`enabled=true\|false` + `ids` 或筛选条件（至少一个），禁用后等同于没有这条数据 |
 | GET / POST | `/api/schedules` | 定时任务列表（`siteId`/`enabled`）/ 新建（`hourly`/`daily`/`weekly`/`cron` + 时区） |
 | GET / PUT / PATCH / DELETE | `/api/schedules/:id` | 详情、替换、局部更新（改小时会自动重算 cron 与 `nextRunAt`）、删除 |
 | PATCH | `/api/schedules/:id/status` | 启用 / 停用（同时增删 croner 作业） |
@@ -546,39 +543,16 @@ running ──▶ cancelled
 
 ### 调试数据（离线复现）
 
-「调试数据」是**按网址存档的响应原文**，存在当前业务库的 `debug_sample` 表（字段：`url` / `raw` / `statusCode` / `contentType` / `note` / `overridable` / `hitCount`）。调试数据随库走：切换数据库时样本一起切换，不会出现业务是新库、调试样本还在旧库的情况。
+「调试数据」是**按网址存档的响应原文**，存在当前业务库的 `debug_sample` 表（字段：`url` / `raw` / `statusCode` / `contentType` / `note` / `enabled` / `hitCount`）。调试数据随库走：切换数据库时样本一起切换，不会出现业务是新库、调试样本还在旧库的情况。
 
-- **匹配规则**：采集任务与规则测试器在发请求前先查这里，网址**完全相等**（含协议与查询参数）且记录为「启用」时，直接把 `raw` 交给解析管道，不发任何网络请求；浏览器模式下也不会启动浏览器（测试器与规则试抓会提前跳过 launch）。
+- **匹配规则**：采集任务与规则测试器在发请求前先查这里，网址**完全相等**（含协议与查询参数）且记录为**可用**时，直接把 `raw` 交给解析管道，不发任何网络请求；**禁用的记录等同于不存在**，照常走真实请求；浏览器模式下也不会启动浏览器（测试器与规则试抓会提前跳过 launch）。
 - **不用手工建表**：`debug_sample` 由迁移 009 在业务库内自动创建；新建空库首次启动即可用。
-- **字段兼容**：旧独立库中的 `enabled` 列已统一为 `overridable`（默认允许覆盖）；旧 `database/debug.db.bak` 不再使用，可以直接删除。
+- **字段变更**：迁移 010 把旧的 `overridable`（能否被自动覆盖）换成 `enabled`（是否可用），存量数据一律视为可用；旧 `database/debug.db.bak` 不再使用，可以直接删除。
 - **不入库**：`.gitignore` 已忽略 `*.db` / `*.db-shm` / `*.db-wal`（`database/`、`tmp/` 同样忽略），数据库文件只留在本机，仓库里不放任何数据库文件。
 - **命中可观测**：命中后累加 `hitCount` 并记录 `lastHitAt`；测试器返回结果里的 `debug: true` 与「使用调试数据（未发网络请求）」提示都来自同一个判定。
 - **列表不返回 raw**：原文常常几百 KB，列表接口只给 `rawSize`（字节数）；查看 / 编辑时单独取详情。
-- **管理方式**：左侧「调试数据」页支持关键词（网址 / 备注）、类型（HTML / JSON）、启停筛选；新增 / 编辑（含状态码、原文类型、备注、启停）、查看原文并复制、单条删除、勾选批量删除与**按当前筛选条件批量删除**（与日志中心同一套语义：无条件的清空被拒绝）。
+- **管理方式**：左侧「调试数据」页支持关键词（网址 / 备注）、类型（HTML / JSON）、可用状态筛选；新增 / 编辑（含状态码、原文类型、备注、是否可用）、查看原文并复制、单条删除、勾选批量删除与**按当前筛选条件批量删除**（与日志中心同一套语义：无条件的清空被拒绝）；「批量设置可用」可按勾选或筛选条件一次启用 / 禁用。
 - **用途**：站点改版 / 下线后继续调规则、离线复现线上解析问题、给自动化测试固定页面样本。
-
-### 捕获浏览器（现场攒调试数据）
-
-![捕获浏览器](docs/capture-browser.png)
-
-调试数据页右上角的「启动浏览器」由后端在**运行后端的机器**上打开一个 Playwright Chromium
-（默认有头），你在窗口里正常浏览，访问的每个网页都会实时写进 `debug_sample`：
-
-- 只记**主文档**，iframe / 图片 / 字体不入库；打开「记录接口」后额外记录主文档发起的 XHR / Fetch JSON；
-- 只记**状态码 200 / 304**：200 存原始字节；304 是缓存命中，正文由浏览器提供（协议层取不到时退回已渲染的 DOM 序列化）；
-  4xx / 5xx 错误页、3xx 跳转（没有正文）都不入库；
-- 同一个网址再次访问时**覆盖 raw**（不报 409），已有备注、启停状态与命中次数保留；
-- 编码按响应头 + HTML `meta` 嗅探（request-pack `detectCharset`），GBK 站点不会存成乱码；
-- PDF / 图片等二进制、空响应、超过 20 MB 的响应直接跳过；单次会话最多写入 1000 条；
-- 用户目录 `database/capture-profile` 持久化 Cookie 与登录态：抓需要登录的页面时，先在窗口里正常登录一次；
-- 关掉浏览器窗口即视为停止（后端监听 context close），也可以点「停止浏览器」；
-- 同一时刻只允许一个捕获会话，重复启动返回 409，不会顶掉用户正在用的窗口。
-
-页面顶部的状态条实时显示「已记录 N 个页面（新增 / 覆盖 / 跳过 / 失败）」与最近捕获，
-捕获数变化时自动刷新下方列表。停止后状态条保留本次会话的统计，刷新页面也能看到。
-
-> 捕获浏览器**不做 SSRF 限制**：它是管理员手动操作的浏览器（等同于在服务器上开浏览器），
-> 需要能访问内网 / 本机页面；它不参与采集任务的请求链路，任务也不会调用它。
 
 ## 数据库
 
@@ -621,7 +595,7 @@ ORMlet 只接受 `TEXT` / `INTEGER` / `REAL` / `BLOB`，不支持 `NOT NULL`、`
 | `/proxies` | 代理管理 | 列表 / 新增 / 编辑 / 删除 / 启停 / 连通性测试 / 使用统计，密码只显示「已配置」 |
 | `/plugins` | 插件管理 | 内置插件列表（id / 类型 / 支持位置 / 源码位置）、详情、错误日志、启用停用 |
 | `/logs` | 日志中心 | 任务 / 网站 / 级别 / 阶段 / 时间 / 关键词筛选、展开详情、复制、跳转任务 |
-| `/debug-data` | 调试数据 | 按网址存档响应原文（网址 / 类型 / 启停筛选，列表不展示 raw）；新增 / 编辑 / 查看原文 / 启停 / 单删 / 勾选与筛选批量删除；采集与测试器网址完全匹配时直接返回 raw；「启动浏览器」现场浏览并把访问的网页自动入库 |
+| `/debug-data` | 调试数据 | 按网址存档响应原文（网址 / 类型 / 可用状态筛选，列表不展示 raw）；新增 / 编辑 / 查看原文 / 启用禁用 / 单删 / 勾选与筛选批量删除 / 批量设置可用；采集与测试器网址完全匹配且记录可用时直接返回 raw |
 | `/settings` | 系统设置 | 分组表单（请求 / 任务 / 文章入库 / 浏览器 / 日志 / 系统）、生效方式标注、只读运行信息、脏值保存与撤销 |
 
 ### 设计体系
@@ -672,8 +646,6 @@ pnpm --filter @webcrawler/server start        # 或 node apps/server/dist/server
 
 - `node:sqlite` 在 Node 22 仍为实验特性，启动会打印 `ExperimentalWarning`，不影响功能。
 - 浏览器模式需要先执行 `npx playwright install chromium`；未安装时返回 `BROWSER_ERROR` 并给出提示。
-- 捕获浏览器在**后端所在机器**上开窗口：后端跑在远程服务器 / Windows 服务（Session 0）时看不到界面，这时可勾选「无头模式」只加载起始网址；同一份用户目录同时只能被一个 Chromium 占用，异常退出后若提示目录被锁，删掉 `database/capture-profile` 即可。
-- 捕获只覆盖主文档（+ 可选接口 JSON），iframe 内容与图片 / 字体不入库；单次会话上限 1000 条，超出后只统计不再写入。
 - 分页器支持 `none` / `query` / `path` 的实际多页执行；`next`（跟随「下一页」链接）与 `cursor` 会明确抛 `PaginationError`，保存时即报错，不假装支持。规则测试器仍只抓入口页。
 - 规则版本目前是「全量快照」，未做增量 diff；版本数量随配置修改线性增长，清理策略留待后续。
 - 栏目 `code` 在站点内唯一、URL 在站点内唯一，跨站点允许重复（不同站点可以有同名栏目）。

@@ -21,6 +21,7 @@ import {
 } from './common.js'
 import { resolveEffectiveRule } from './rule-service.js'
 import { hasDebugRaw, lookupDebugRaw } from './debug-data-service.js'
+import { siteHeaderSource } from './site-header-service.js'
 
 /** 测试运行时依赖：统一请求客户端与 SSRF 策略。 */
 export interface TestRuntime {
@@ -138,6 +139,8 @@ async function runListTest(target: ListTestTarget, runtime: TestRuntime): Promis
     browser,
     // 调试数据优先：网址完全匹配时直接用存档 raw，不发请求
     debugSource: lookupDebugRaw,
+    // 测试器与正式采集同一套站点请求头，才能用登录态试跑
+    headerSource: siteHeaderSource,
     parserPluginRunner: runtime.pluginRegistry
       ? createParserPluginRunner(runtime.pluginRegistry, runtime.request)
       : undefined,

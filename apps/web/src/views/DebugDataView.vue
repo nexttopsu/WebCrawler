@@ -7,14 +7,13 @@
  * 或在站点改版 / 下线后继续调规则。
  *
  * 列表刻意不展示 raw（动辄几百 KB），只在「查看 / 编辑」时单独读取；
- * 删除与「可覆盖」的批量修改都支持勾选批量与按筛选条件批量，语义一致。
- * 「可覆盖」控制捕获浏览器：关掉后再次访问该网址不会冲掉手工整理的存档。
+ * 删除与「可用」的批量修改都支持勾选批量与按筛选条件批量，语义一致。
+ * 「可用」控制这条存档是否参与命中：禁用等同于没有这条数据，原文仍保留。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { Check, CircleStop, Copy, Eye, Globe, Lock, Pencil, Plus, RefreshCw, Trash2, Unlock } from '@lucide/vue'
+import { Check, Copy, Eye, Lock, Pencil, Plus, RefreshCw, Trash2, Unlock } from '@lucide/vue'
 import type {
-  DebugCaptureStatusDto,
   DebugContentType,
   DebugSampleDetailDto,
   DebugSampleDto,
@@ -23,17 +22,13 @@ import {
   createDebugSample,
   deleteDebugSample,
   deleteDebugSamples,
-  getDebugCaptureStatus,
   getDebugSample,
   listDebugSamples,
-  setDebugSamplesOverridable,
-  startDebugCapture,
-  stopDebugCapture,
+  setDebugSamplesEnabled,
   updateDebugSample,
 } from '@/api/debug-data'
 import { errorMessage } from '@/api/client'
 import { useListQuery } from '@/composables/useListQuery'
-import { usePolling } from '@/composables/usePolling'
 import PageHeader from '@/components/common/PageHeader.vue'
 import SearchBar from '@/components/common/SearchBar.vue'
 import FilterBar from '@/components/common/FilterBar.vue'
@@ -52,117 +47,17 @@ const CONTENT_TYPES: Array<{ value: DebugContentType; label: string }> = [
   { value: 'json', label: 'JSON' },
 ]
 
-const list = useListQuery<DebugSampleDto, { keyword: string; contentType: string; overridable: string }>(
+const list = useListQuery<DebugSampleDto, { keyword: string; contentType: string; enabled: string }>(
   (params) =>
     listDebugSamples({
       page: params.page,
       pageSize: params.pageSize,
       keyword: params.keyword || undefined,
       contentType: (params.contentType || undefined) as DebugContentType | undefined,
-      overridable: (params.overridable || undefined) as 'true' | 'false' | undefined,
+      enabled: (params.enabled || undefined) as 'true' | 'false' | undefined,
     }),
-  { keyword: '', contentType: '', overridable: '' },
+  { keyword: '', contentType: '', enabled: '' },
 )
-
-/* ------------------------------- 捕获浏览器 ------------------------------- */
-
-/**
- * 捕获浏览器在**后端所在的机器**上打开：用户在这个窗口里正常浏览，
- * 每个网页的响应原文都会写进调试库，列表随状态轮询自动刷新。
- * 关窗口即停止（后端监听 context close），也可以点「停止浏览器」显式结束。
- */
-const capture = ref<DebugCaptureStatusDto | null>(null)
-const captureRunning = computed(() => capture.value?.state === 'running')
-const captureStarting = ref(false)
-const captureStopping = ref(false)
-const captureDialogVisible = ref(false)
-
-const captureForm = reactive({
-  startUrl: '',
-  includeJson: false,
-  headless: false,
-})
-
-/** 状态轮询：2s 一次，捕获数变化才刷新列表，停止后自动停表。 */
-const capturePolling = usePolling(async () => {
-  try {
-    const next = await getDebugCaptureStatus()
-    const previous = capture.value
-    capture.value = next
-    if (!previous || next.captured !== previous.captured) await list.load()
-    if (next.state !== 'running') capturePolling.stop()
-  } catch {
-    // 轮询失败不打扰用户，下一轮再试
-  }
-}, 2000)
-
-async function refreshCaptureStatus(): Promise<void> {
-  try {
-    capture.value = await getDebugCaptureStatus()
-    if (capture.value.state === 'running') capturePolling.start()
-  } catch {
-    // 状态接口失败不阻塞列表页
-  }
-}
-
-onMounted(() => {
-  void refreshCaptureStatus()
-})
-
-function openCaptureDialog(): void {
-  captureForm.startUrl = ''
-  captureForm.includeJson = false
-  captureForm.headless = false
-  captureDialogVisible.value = true
-}
-
-async function submitCapture(): Promise<void> {
-  const startUrl = captureForm.startUrl.trim()
-  if (startUrl && !/^https?:\/\//i.test(startUrl)) {
-    ElMessage.warning('起始网址必须以 http:// 或 https:// 开头')
-    return
-  }
-
-  captureStarting.value = true
-  try {
-    capture.value = await startDebugCapture({
-      startUrl: startUrl || null,
-      includeJson: captureForm.includeJson,
-      headless: captureForm.headless,
-    })
-    captureDialogVisible.value = false
-    ElMessage.success('浏览器已启动：在这个窗口里访问的网页会自动写入调试库')
-    capturePolling.start()
-  } catch (error) {
-    ElMessage.error(errorMessage(error))
-  } finally {
-    captureStarting.value = false
-  }
-}
-
-async function stopCapture(): Promise<void> {
-  captureStopping.value = true
-  try {
-    capture.value = await stopDebugCapture()
-    capturePolling.stop()
-    ElMessage.success(`已停止浏览器：本次记录 ${capture.value.captured} 个页面`)
-    await list.load()
-  } catch (error) {
-    ElMessage.error(errorMessage(error))
-  } finally {
-    captureStopping.value = false
-  }
-}
-
-/** 捕获栏的标题：只在有会话（运行中 / 已停止）时出现。 */
-const captureTitle = computed(() => {
-  if (!capture.value) return ''
-  if (capture.value.state === 'running') return '捕获浏览器运行中'
-  if (capture.value.state === 'stopped') return '上次捕获已停止'
-  return '捕获浏览器异常'
-})
-
-const captureVisible = computed(() => Boolean(capture.value && capture.value.state !== 'idle'))
 
 /* ------------------------------- 勾选与批量 ------------------------------- */
 
@@ -186,10 +81,10 @@ const batchCount = computed(() =>
 /** 把当前筛选条件翻译成人话，放进二次确认弹窗。 */
 const filterText = computed(() => {
   const parts: string[] = []
-  const { keyword, contentType, overridable } = list.filters
+  const { keyword, contentType, enabled } = list.filters
   if (keyword) parts.push(`关键词「${keyword}」`)
   if (contentType) parts.push(`类型 ${contentType.toUpperCase()}`)
-  if (overridable) parts.push(overridable === 'true' ? '可覆盖' : '不可覆盖')
+  if (enabled) parts.push(enabled === 'true' ? '可用' : '禁用')
   return parts.join('、') || '（未设置条件）'
 })
 
@@ -207,7 +102,7 @@ const draftForm = reactive({
   statusCode: 200,
   contentType: 'html' as DebugContentType,
   note: '',
-  overridable: true,
+  enabled: true,
 })
 
 const rules: FormRules = {
@@ -232,7 +127,7 @@ function resetForm(): void {
     statusCode: 200,
     contentType: 'html',
     note: '',
-    overridable: true,
+    enabled: true,
   })
 }
 
@@ -258,7 +153,7 @@ async function openEdit(row: DebugSampleDto): Promise<void> {
       statusCode: detail.statusCode,
       contentType: detail.contentType,
       note: detail.note ?? '',
-      overridable: detail.overridable,
+      enabled: detail.enabled,
     })
   } catch (error) {
     ElMessage.error(errorMessage(error))
@@ -284,7 +179,7 @@ async function submit(): Promise<void> {
       statusCode: draftForm.statusCode,
       contentType: draftForm.contentType,
       note: draftForm.note.trim() || null,
-      overridable: draftForm.overridable,
+      enabled: draftForm.enabled,
     }
     if (editingId.value) {
       await updateDebugSample(editingId.value, payload)
@@ -358,18 +253,18 @@ async function copyUrl(row: DebugSampleDto): Promise<void> {
   }
 }
 
-/* --------------------------------- 覆盖保护 --------------------------------- */
+/* --------------------------------- 启用 / 禁用 -------------------------------- */
 
 const togglingId = ref<number | null>(null)
 
 async function toggle(row: DebugSampleDto): Promise<void> {
   togglingId.value = row.id
   try {
-    await updateDebugSample(row.id, { overridable: !row.overridable })
+    await updateDebugSample(row.id, { enabled: !row.enabled })
     ElMessage.success(
-      row.overridable
-        ? '已锁定：捕获浏览器再次访问该网址时不会覆盖这条存档'
-        : '已解锁：捕获浏览器再次访问该网址时会覆盖为最新内容',
+      row.enabled
+        ? '已禁用：采集与测试将跳过这条存档'
+        : '已启用：采集与测试会命中这条存档',
     )
     await list.load()
   } catch (error) {
@@ -417,7 +312,7 @@ async function confirmBatchDelete(): Promise<void> {
         : {
             keyword: list.filters.keyword || undefined,
             contentType: (list.filters.contentType || undefined) as DebugContentType | undefined,
-            overridable: (list.filters.overridable || undefined) as 'true' | 'false' | undefined,
+            enabled: (list.filters.enabled || undefined) as 'true' | 'false' | undefined,
           }
     const { deleted } = await deleteDebugSamples(params)
     ElMessage.success(`已删除 ${deleted} 条调试数据`)
@@ -431,21 +326,21 @@ async function confirmBatchDelete(): Promise<void> {
   }
 }
 
-/* ------------------------------- 批量设置可覆盖 ------------------------------- */
+/* ------------------------------- 批量设置可用 ------------------------------- */
 
-const batchOverridableVisible = ref(false)
-const batchOverridableLoading = ref(false)
-/** 弹窗里选择的目标值：true = 允许覆盖，false = 锁定 */
-const batchOverridableValue = ref<'true' | 'false'>('false')
+const batchEnabledVisible = ref(false)
+const batchEnabledLoading = ref(false)
+/** 弹窗里选择的目标值：true = 可用，false = 禁用 */
+const batchEnabledValue = ref<'true' | 'false'>('false')
 
-function openBatchOverridable(): void {
-  // 默认建议「锁定」：批量放开覆盖风险更大，让用户显式选择
-  batchOverridableValue.value = 'false'
-  batchOverridableVisible.value = true
+function openBatchEnabled(): void {
+  // 默认「禁用」：批量操作通常是为了让一批存档暂时失效，也让用户显式确认
+  batchEnabledValue.value = 'false'
+  batchEnabledVisible.value = true
 }
 
-async function confirmBatchOverridable(): Promise<void> {
-  batchOverridableLoading.value = true
+async function confirmBatchEnabled(): Promise<void> {
+  batchEnabledLoading.value = true
   try {
     const scope =
       batchMode.value === 'selection'
@@ -454,22 +349,22 @@ async function confirmBatchOverridable(): Promise<void> {
             keyword: list.filters.keyword || undefined,
             contentType: (list.filters.contentType || undefined) as DebugContentType | undefined,
           }
-    const { updated } = await setDebugSamplesOverridable({
+    const { updated } = await setDebugSamplesEnabled({
       ...scope,
-      overridable: batchOverridableValue.value,
+      enabled: batchEnabledValue.value,
     })
     ElMessage.success(
-      batchOverridableValue.value === 'true'
-        ? `已放开 ${updated} 条：捕获浏览器可覆盖`
-        : `已锁定 ${updated} 条：捕获浏览器不会覆盖`,
+      batchEnabledValue.value === 'true'
+        ? `已启用 ${updated} 条：采集与测试会命中`
+        : `已禁用 ${updated} 条：等同于没有这些数据`,
     )
-    batchOverridableVisible.value = false
+    batchEnabledVisible.value = false
     selection.value = []
     await list.load()
   } catch (error) {
     ElMessage.error(errorMessage(error))
   } finally {
-    batchOverridableLoading.value = false
+    batchEnabledLoading.value = false
   }
 }
 
@@ -499,17 +394,6 @@ function formatBytes(bytes: number): string {
     >
       <template #actions>
         <el-tooltip
-          :content="captureRunning ? '捕获浏览器正在运行，先在页面下方停止它' : '在服务端打开浏览器，访问的网页自动入库'"
-          placement="bottom"
-        >
-          <span>
-            <el-button :disabled="captureRunning" @click="openCaptureDialog">
-              <Globe :size="14" />
-              启动浏览器
-            </el-button>
-          </span>
-        </el-tooltip>
-        <el-tooltip
           :content="
             batchMode === 'selection'
               ? `修改勾选的 ${batchCount} 条`
@@ -523,10 +407,10 @@ function formatBytes(bytes: number): string {
           <span>
             <el-button
               :disabled="!batchMode"
-              @click="openBatchOverridable"
+              @click="openBatchEnabled"
             >
               <Lock :size="14" />
-              批量设置覆盖
+              批量设置可用
             </el-button>
           </span>
         </el-tooltip>
@@ -564,67 +448,6 @@ function formatBytes(bytes: number): string {
       </template>
     </PageHeader>
 
-    <!-- 捕获浏览器状态：运行中 / 上次会话统计 -->
-    <section v-if="captureVisible && capture" class="capture-bar" :class="{ 'is-running': captureRunning }">
-      <div class="capture-bar__main">
-        <span class="capture-dot" />
-        <div class="capture-bar__text">
-          <span class="capture-title">{{ captureTitle }}</span>
-          <span class="capture-desc">
-            已记录 <b>{{ capture.captured }}</b> 个页面（新增 {{ capture.created }} / 覆盖 {{ capture.updated }}）
-            <template v-if="capture.skipped"> · 跳过 {{ capture.skipped }}</template>
-            <template v-if="capture.failed"> · 失败 {{ capture.failed }}</template>
-            <template v-if="capture.includeJson"> · 含接口 JSON</template>
-          </span>
-        </div>
-      </div>
-
-      <div class="capture-bar__last">
-        <span v-if="capture.lastUrl" class="capture-url wb-mono" :title="capture.lastUrl">
-          最近：{{ capture.lastUrl }}
-        </span>
-        <span v-else class="wb-muted">还没有捕获到页面</span>
-      </div>
-
-      <div class="capture-bar__actions">
-        <el-popover v-if="capture.recent.length > 0" placement="bottom-end" :width="460" trigger="click">
-          <template #reference>
-            <el-button size="small" text>最近捕获 {{ capture.recent.length }} 条</el-button>
-          </template>
-          <ul class="capture-recent">
-            <li v-for="item in capture.recent" :key="`${item.sampleId}-${item.capturedAt}`">
-              <span class="wb-tag" :class="item.isNew ? 'wb-tag--success' : 'wb-tag--info'">
-                {{ item.isNew ? '新增' : '覆盖' }}
-              </span>
-              <span class="wb-mono capture-recent__url" :title="item.url">{{ item.url }}</span>
-              <span class="wb-muted capture-recent__size">{{ formatBytes(item.rawSize) }}</span>
-            </li>
-          </ul>
-        </el-popover>
-        <el-button
-          v-if="captureRunning"
-          size="small"
-          type="danger"
-          plain
-          :loading="captureStopping"
-          @click="stopCapture"
-        >
-          <CircleStop :size="13" />
-          停止浏览器
-        </el-button>
-        <el-button v-else size="small" @click="openCaptureDialog">
-          <Globe :size="13" />
-          再次启动
-        </el-button>
-        <el-button size="small" text @click="list.load()">
-          <RefreshCw :size="13" />
-          刷新列表
-        </el-button>
-      </div>
-
-      <p v-if="capture.lastError" class="capture-error">{{ capture.lastError }}</p>
-    </section>
-
     <FilterBar :active="list.isFiltered()" @reset="list.reset()">
       <SearchBar
         v-model="list.filters.keyword"
@@ -646,14 +469,14 @@ function formatBytes(bytes: number): string {
         />
       </el-select>
       <el-select
-        v-model="list.filters.overridable"
-        placeholder="覆盖保护"
+        v-model="list.filters.enabled"
+        placeholder="可用状态"
         clearable
         style="width: 120px"
         @change="list.search()"
       >
-        <el-option label="可覆盖" value="true" />
-        <el-option label="不可覆盖" value="false" />
+        <el-option label="可用" value="true" />
+        <el-option label="禁用" value="false" />
       </el-select>
     </FilterBar>
 
@@ -718,15 +541,15 @@ function formatBytes(bytes: number): string {
         </template>
       </el-table-column>
 
-      <el-table-column label="覆盖" width="96">
+      <el-table-column label="可用" width="96">
         <template #default="{ row }">
           <el-tooltip
-            :content="row.overridable ? '可覆盖：捕获浏览器会更新这条存档' : '已锁定：捕获浏览器不会覆盖这条存档'"
+            :content="row.enabled ? '可用：采集与测试会命中这条存档' : '禁用：等同于没有这条数据'"
             placement="top"
             :show-after="400"
           >
             <el-switch
-              :model-value="row.overridable"
+              :model-value="row.enabled"
               :loading="togglingId === row.id"
               size="small"
               @change="toggle(row)"
@@ -797,9 +620,9 @@ function formatBytes(bytes: number): string {
               </el-radio-button>
             </el-radio-group>
           </el-form-item>
-          <el-form-item label="允许覆盖">
-            <el-switch v-model="draftForm.overridable" />
-            <p class="form-hint">关闭后，捕获浏览器再次访问该网址时不会覆盖这条存档。</p>
+          <el-form-item label="是否可用">
+            <el-switch v-model="draftForm.enabled" />
+            <p class="form-hint">关闭后等同于没有这条数据：采集与测试不会命中它，原文仍保留在库里。</p>
           </el-form-item>
         </div>
 
@@ -836,8 +659,8 @@ function formatBytes(bytes: number): string {
           <dd>{{ formatBytes(detail.rawSize) }}</dd>
           <dt>命中</dt>
           <dd>{{ detail.hitCount }} 次{{ detail.lastHitAt ? ` · 最近 ${formatTime(detail.lastHitAt)}` : '' }}</dd>
-          <dt>覆盖</dt>
-          <dd>{{ detail.overridable ? '允许（捕获浏览器可更新 raw）' : '锁定（捕获浏览器不会覆盖）' }}</dd>
+          <dt>可用</dt>
+          <dd>{{ detail.enabled ? '可用（参与命中）' : '禁用（等同于没有这条数据）' }}</dd>
           <dt>备注</dt>
           <dd>{{ detail.note || '—' }}</dd>
           <dt>更新</dt>
@@ -890,13 +713,13 @@ function formatBytes(bytes: number): string {
       <p class="wb-secondary">共 {{ batchCount }} 条待匹配，删除后不可恢复。</p>
     </ConfirmDialog>
 
-    <!-- 批量设置可覆盖 -->
+    <!-- 批量设置可用 -->
     <ConfirmDialog
-      v-model="batchOverridableVisible"
-      title="批量设置覆盖保护"
-      :loading="batchOverridableLoading"
+      v-model="batchEnabledVisible"
+      title="批量设置可用状态"
+      :loading="batchEnabledLoading"
       confirm-text="应用"
-      @confirm="confirmBatchOverridable"
+      @confirm="confirmBatchEnabled"
     >
       <p v-if="batchMode === 'selection'" class="wb-secondary">
         将修改勾选的 <b>{{ batchCount }}</b> 条调试数据：
@@ -905,61 +728,23 @@ function formatBytes(bytes: number): string {
         <p class="wb-secondary">将修改符合以下条件的调试数据：</p>
         <p class="wb-secondary">{{ filterText }}</p>
       </template>
-      <el-radio-group v-model="batchOverridableValue" class="overridable-choice">
+      <el-radio-group v-model="batchEnabledValue" class="enabled-choice">
         <el-radio value="false">
-          <span class="overridable-option">
+          <span class="enabled-option">
             <Lock :size="13" />
-            锁定 —— 捕获浏览器不再覆盖这些存档
+            禁用 —— 等同于没有这些数据
           </span>
         </el-radio>
         <el-radio value="true">
-          <span class="overridable-option">
+          <span class="enabled-option">
             <Unlock :size="13" />
-            允许覆盖 —— 捕获浏览器可更新这些存档
+            启用 —— 采集与测试正常命中
           </span>
         </el-radio>
       </el-radio-group>
-      <p class="wb-secondary">共 {{ batchCount }} 条待匹配，只影响捕获浏览器，采集 / 测试命中不受影响。</p>
+      <p class="wb-secondary">共 {{ batchCount }} 条待匹配，只影响是否参与命中，原文不会被删除。</p>
     </ConfirmDialog>
 
-    <!-- 启动捕获浏览器 -->
-    <FormDialog
-      v-model="captureDialogVisible"
-      title="启动捕获浏览器"
-      :width="640"
-      :loading="captureStarting"
-      submit-text="启动浏览器"
-      @submit="submitCapture"
-    >
-      <p class="capture-tip">
-        浏览器会在<b>运行后端的机器</b>上打开一个 Chromium 窗口。你在这个窗口里访问的每个网页，
-        响应原文都会自动写入调试库；之后采集 / 测试同一网址时直接命中，不再访问目标站点。
-        登录状态保存在独立浏览器目录里，下次启动仍然有效。
-      </p>
-      <p class="capture-tip">
-        只记录状态码 <b>200 / 304</b> 的响应：200 取原始字节，304 是缓存命中（内容取自浏览器已渲染的页面）；
-        4xx / 5xx 的错误页与跳转响应不入库。
-      </p>
-
-      <el-form label-width="94px" @submit.prevent>
-        <el-form-item label="起始网址">
-          <el-input v-model="captureForm.startUrl" placeholder="可选，例如要分析的文章列表页" clearable />
-          <p class="form-hint">不填则打开空白页，在浏览器窗口里自行输入地址。</p>
-        </el-form-item>
-        <el-form-item label="记录接口">
-          <div class="capture-switch">
-            <el-switch v-model="captureForm.includeJson" />
-            <span class="wb-muted">同时记录 XHR / Fetch 返回的 JSON（SPA 接口调试用）</span>
-          </div>
-        </el-form-item>
-        <el-form-item label="无头模式">
-          <div class="capture-switch">
-            <el-switch v-model="captureForm.headless" />
-            <span class="wb-muted">不显示窗口，只加载起始网址（无桌面环境的服务器用）</span>
-          </div>
-        </el-form-item>
-      </el-form>
-    </FormDialog>
   </div>
 </template>
 
@@ -1051,147 +836,6 @@ function formatBytes(bytes: number): string {
   font-weight: 600;
 }
 
-/* ------------------------------ 捕获浏览器 ------------------------------ */
-
-.capture-bar {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) auto;
-  align-items: center;
-  gap: 8px 14px;
-  padding: 10px 14px;
-  border: 1px solid var(--wb-border);
-  border-radius: var(--wb-radius);
-  background: var(--wb-surface);
-  box-shadow: var(--wb-shadow-sm);
-}
-
-.capture-bar.is-running {
-  border-color: color-mix(in srgb, var(--wb-success) 45%, var(--wb-border));
-  background: color-mix(in srgb, var(--wb-success-soft) 32%, var(--wb-surface));
-}
-
-.capture-bar__main {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-}
-
-.capture-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--wb-text-muted);
-  flex: none;
-}
-
-.is-running .capture-dot {
-  background: var(--wb-success);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--wb-success) 18%, transparent);
-  animation: capture-pulse 1.8s ease-in-out infinite;
-}
-
-@keyframes capture-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
-}
-
-.capture-bar__text {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.capture-title {
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.capture-desc {
-  font-size: 11.5px;
-  color: var(--wb-text-secondary);
-}
-
-.capture-bar__last {
-  min-width: 0;
-}
-
-.capture-url {
-  display: block;
-  font-size: 11.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.capture-bar__actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-}
-
-.capture-error {
-  grid-column: 1 / -1;
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--wb-danger);
-  word-break: break-all;
-}
-
-.capture-recent {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 320px;
-  overflow: auto;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.capture-recent li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.capture-recent__url {
-  flex: 1;
-  min-width: 0;
-  font-size: 11.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.capture-recent__size {
-  flex: none;
-  font-size: 11px;
-}
-
-.capture-tip {
-  margin: 0 0 14px;
-  font-size: 12.5px;
-  line-height: 1.7;
-  color: var(--wb-text-secondary);
-}
-
-.capture-switch {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-}
-
 .view-loading {
   padding: 20px 0;
   font-size: 12.5px;
@@ -1231,7 +875,7 @@ function formatBytes(bytes: number): string {
   color: var(--wb-danger);
 }
 
-.overridable-choice {
+.enabled-choice {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1239,7 +883,7 @@ function formatBytes(bytes: number): string {
   margin: 10px 0;
 }
 
-.overridable-option {
+.enabled-option {
   display: inline-flex;
   align-items: center;
   gap: 5px;

@@ -1,4 +1,4 @@
-import type { DeleteResultDto, PaginatedData, SiteConnectionTestDto, SiteDetailDto, SiteDto } from '@webcrawler/shared'
+import type { DeleteResultDto, HeaderItem, PaginatedData, SiteConnectionTestDto, SiteDetailDto, SiteDto } from '@webcrawler/shared'
 import { api } from './client'
 
 export interface SiteListParams {
@@ -19,6 +19,8 @@ export interface SiteInput {
   defaultProxyId?: number | null
   status?: 'active' | 'inactive'
   description?: string | null
+  /** 站点级自定义请求头；Cookie 项会在响应带回 Set-Cookie 时自动回写 */
+  headers?: HeaderItem[]
 }
 
 /** 更新时可额外指定默认规则（创建阶段规则还不存在，因此不允许） */

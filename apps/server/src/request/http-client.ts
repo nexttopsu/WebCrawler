@@ -12,6 +12,7 @@ import { Agent as HttpsAgent } from 'node:https'
 import { rootCertificates } from 'node:tls'
 import { createHttp, detectCharset, utils } from 'request-pack'
 import type { ProxySettings } from '../shared/index.js'
+import { applySetCookies, cookiesFor, createCookieJar, hostnameOf } from '../shared/index.js'
 import {
   RequestError,
   RequestErrorCode,
@@ -233,18 +234,35 @@ export class RequestClient {
     let body = options.body
     const redirects: string[] = []
     const hopsMs: number[] = []
+    /**
+     * 本次请求的 Cookie 罐。
+     *
+     * 浏览器会自动处理「302 带 Set-Cookie → 下一跳带上新会话」，
+     * 这里必须自己做，否则登录跳转拿到的永远是未登录页面。
+     * 罐内按域名分作用域：跳到第三方域时不会把站点登录态带过去。
+     */
+    const jar = createCookieJar(options.cookies, hostnameOf(options.url) ?? '')
+    const setCookies: string[] = []
 
     for (let hop = 0; ; hop += 1) {
       await this.assertAllowed(url)
 
+      const hopHost = hostnameOf(url) ?? ''
       const hopResult = await this.sendOne(currentMethod, url, body, {
         ...options,
         timeoutMs,
         maxBytes,
         proxy,
+        cookies: cookiesFor(jar, hopHost),
         method: currentMethod,
       })
       hopsMs.push(hopResult.elapsedMs)
+
+      // 每一跳的 Set-Cookie 都要收：最后一跳往往只有 200，会话是在 302 上给的
+      if (hopResult.setCookies.length > 0) {
+        setCookies.push(...hopResult.setCookies)
+        applySetCookies(jar, hopResult.setCookies, hopHost)
+      }
 
       if (REDIRECT_STATUS.has(hopResult.status) && hopResult.location) {
         if (hop < maxRedirects) {
@@ -307,7 +325,7 @@ export class RequestClient {
         isText,
         finalUrl: url,
         redirects,
-        setCookies: hopResult.setCookies,
+        setCookies,
         elapsedMs: Math.round(performance.now() - startedAt),
         timings: { totalMs: Math.round(performance.now() - startedAt), hopsMs },
         json<T = unknown>(): T {
@@ -349,6 +367,11 @@ export class RequestClient {
       ...options.headers,
     }
     if (options.cookies && Object.keys(options.cookies).length > 0) {
+      // 调用方可能已经从站点请求头里带了 Cookie，大小写不同的两份会让底层出现两个 Cookie 头；
+      // 这里先清掉同名键，再统一写一份。
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === 'cookie') delete headers[key]
+      }
       headers.cookie = Object.entries(options.cookies)
         .map(([name, value]) => `${name}=${value}`)
         .join('; ')

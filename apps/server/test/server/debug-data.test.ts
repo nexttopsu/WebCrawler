@@ -3,7 +3,7 @@
  *
  * 覆盖三件事：
  * 1. 管理接口：列表不返回 raw、新增 / 编辑 / 单删 / 批量筛选删除、网址唯一、
- *    批量设置「可覆盖」；
+ *    批量设置「可用」（禁用等同于这条数据不存在）；
  * 2. 与测试器联动：网址完全匹配时直接返回存档 raw，不发真实请求；
  * 3. 边界：无条件的批量删除 / 批量修改被拒绝。
  */
@@ -56,7 +56,7 @@ describe('调试数据管理接口', () => {
       url: ARTICLE_URL,
       contentType: 'html',
       statusCode: 200,
-      overridable: true,
+      enabled: true,
       note: '文章页存档',
       hitCount: 0,
     })
@@ -146,73 +146,71 @@ describe('调试数据管理接口', () => {
     expect(response.body.error.code).toBe('VALIDATION_ERROR')
   })
 
-  it('编辑可覆盖：单条锁定后捕获浏览器不再更新它', async () => {
-    const created = await create('https://debug.local/locked.html', '<html>v1</html>')
-    expect(created.overridable).toBe(true)
+  it('编辑可用：单条禁用后不再参与命中', async () => {
+    const created = await create('https://debug.local/disabled.html', '<html>v1</html>')
+    expect(created.enabled).toBe(true)
 
-    const locked = await call(
+    const disabled = await call(
       app,
       `/api/debug-data/${created.id}`,
-      json({ overridable: false }, 'PUT'),
+      json({ enabled: false }, 'PUT'),
     )
-    expect(locked.status).toBe(200)
-    expect(locked.body.data.overridable).toBe(false)
+    expect(disabled.status).toBe(200)
+    expect(disabled.body.data.enabled).toBe(false)
   })
 
-  it('批量设置可覆盖：按勾选的 ids 锁定', async () => {
-    const a = await create('https://debug.local/lock-a.html', '<html>a</html>')
-    const b = await create('https://debug.local/lock-b.html', '<html>b</html>')
-    await create('https://debug.local/lock-c.html', '<html>c</html>')
+  it('批量设置可用：按勾选的 ids 禁用', async () => {
+    const a = await create('https://debug.local/off-a.html', '<html>a</html>')
+    const b = await create('https://debug.local/off-b.html', '<html>b</html>')
+    await create('https://debug.local/off-c.html', '<html>c</html>')
 
     const response = await call(
       app,
-      `/api/debug-data/overridable?overridable=false&ids=${a.id},${b.id}`,
+      `/api/debug-data/enabled?enabled=false&ids=${a.id},${b.id}`,
       { method: 'PATCH' },
     )
     expect(response.status).toBe(200)
     expect(response.body.data.updated).toBe(2)
 
-    const rest = await call(app, '/api/debug-data?keyword=lock-')
+    const rest = await call(app, '/api/debug-data?keyword=off-')
     const byUrl = Object.fromEntries(
-      rest.body.data.items.map((item: { url: string; overridable: boolean }) => [item.url, item.overridable]),
+      rest.body.data.items.map((item: { url: string; enabled: boolean }) => [item.url, item.enabled]),
     )
-    expect(byUrl['https://debug.local/lock-a.html']).toBe(false)
-    expect(byUrl['https://debug.local/lock-b.html']).toBe(false)
-    expect(byUrl['https://debug.local/lock-c.html']).toBe(true)
+    expect(byUrl['https://debug.local/off-a.html']).toBe(false)
+    expect(byUrl['https://debug.local/off-b.html']).toBe(false)
+    expect(byUrl['https://debug.local/off-c.html']).toBe(true)
   })
 
-  it('批量设置可覆盖：按筛选条件（关键词）放开', async () => {
-    await create('https://debug.local/unlock-1.html', '<html>1</html>', { overridable: false })
-    await create('https://debug.local/unlock-2.html', '<html>2</html>', { overridable: false })
+  it('批量设置可用：按筛选条件（关键词）重新启用', async () => {
+    await create('https://debug.local/on-1.html', '<html>1</html>', { enabled: false })
+    await create('https://debug.local/on-2.html', '<html>2</html>', { enabled: false })
 
-    const response = await call(
-      app,
-      '/api/debug-data/overridable?overridable=true&keyword=unlock-',
-      { method: 'PATCH' },
-    )
+    const response = await call(app, '/api/debug-data/enabled?enabled=true&keyword=on-', {
+      method: 'PATCH',
+    })
     expect(response.status).toBe(200)
     expect(response.body.data.updated).toBe(2)
 
-    const rest = await call(app, '/api/debug-data?keyword=unlock-&overridable=false')
+    const rest = await call(app, '/api/debug-data?keyword=on-&enabled=false')
     expect(rest.body.data.total).toBe(0)
   })
 
-  it('批量设置可覆盖：缺少目标值或范围都被拒绝', async () => {
+  it('批量设置可用：缺少目标值或范围都被拒绝', async () => {
     // 没有范围
-    const noScope = await call(app, '/api/debug-data/overridable?overridable=false', {
+    const noScope = await call(app, '/api/debug-data/enabled?enabled=false', {
       method: 'PATCH',
     })
     expect(noScope.status).toBe(400)
 
     // 没有目标值
-    const noValue = await call(app, '/api/debug-data/overridable?keyword=x', {
+    const noValue = await call(app, '/api/debug-data/enabled?keyword=x', {
       method: 'PATCH',
     })
     expect(noValue.status).toBe(400)
   })
 
-  it('列表可按「可覆盖」筛选', async () => {
-    const response = await call(app, '/api/debug-data?keyword=lock-&overridable=false')
+  it('列表可按「可用」筛选', async () => {
+    const response = await call(app, '/api/debug-data?keyword=off-&enabled=false')
     expect(response.status).toBe(200)
     expect(response.body.data.total).toBe(2)
   })
@@ -286,23 +284,34 @@ describe('采集 / 测试命中调试数据', () => {
     expect(response.body.data.html).toContain('来自调试数据的正文')
   })
 
-  it('锁定（不可覆盖）的调试数据仍参与匹配，只是捕获浏览器不更新它', async () => {
-    const created = await create('https://debug.local/locked-hit.html', ARTICLE_HTML, {
-      overridable: false,
+  it('禁用的调试数据不参与匹配：等同于没有这条数据', async () => {
+    const created = await create('https://debug.local/disabled-hit.html', ARTICLE_HTML, {
+      enabled: false,
     })
+    expect(created.enabled).toBe(false)
 
+    // 目标域名不存在，能返回结果就说明命中了存档；禁用后应当走真实请求并失败
     const response = await call(
       app,
       '/api/tester/detail',
       json({
-        url: 'https://debug.local/locked-hit.html',
+        url: 'https://debug.local/disabled-hit.html',
         fields: { content: { type: 'html', selector: '.content' } },
       }),
     )
-    expect(response.status).toBe(200)
-    expect(response.body.data.debug).toBe(true)
-    expect(response.body.data.ok).toBe(true)
-    expect(created.overridable).toBe(false)
+    expect(response.body.data.debug).toBeFalsy()
+
+    // 重新启用后又可以命中
+    await call(app, `/api/debug-data/${created.id}`, json({ enabled: true }, 'PUT'))
+    const again = await call(
+      app,
+      '/api/tester/detail',
+      json({
+        url: 'https://debug.local/disabled-hit.html',
+        fields: { content: { type: 'html', selector: '.content' } },
+      }),
+    )
+    expect(again.body.data.debug).toBe(true)
   })
 })
 

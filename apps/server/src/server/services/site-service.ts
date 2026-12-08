@@ -8,9 +8,18 @@ import type {
   SiteDto,
   SiteStatus,
 } from '../../shared/index.js'
+import {
+  HEADER_NAME_PATTERN,
+  MAX_HEADER_ITEMS,
+  MAX_HEADER_NAME_LENGTH,
+  MAX_HEADER_VALUE_LENGTH,
+  normalizeHeaderItems,
+  serializeHeaderItems,
+} from '../../shared/index.js'
 import { z } from 'zod'
 import { ConflictError, NotFoundError, ValidationError } from '../errors.js'
 import { keywordField, likePattern, paginationFields, runRawList, toPage } from '../lib/query.js'
+import { invalidateSiteHeaders, recordSiteCookies, resolveSiteHeaders } from './site-header-service.js'
 import {
   assertProxyUsable,
   domainFromUrl,
@@ -25,7 +34,7 @@ import {
 } from './common.js'
 
 const SITE_COLUMNS =
-  'id, name, domain, baseUrl, pluginName, defaultProxyId, defaultRuleId, status, description, createdAt, updatedAt'
+  'id, name, domain, baseUrl, pluginName, defaultProxyId, defaultRuleId, status, description, headers, createdAt, updatedAt'
 
 const domainField = z
   .string()
@@ -44,6 +53,27 @@ const pluginNameField = z
   .optional()
 const idField = z.number().int().positive()
 
+/**
+ * 站点请求头。
+ *
+ * 名称按 RFC 7230 的 token 校验：带空格或冒号的名称会把请求行写坏；
+ * 值允许任意字符（Cookie 里常带 `=`、`/`、`+`），只限长度。
+ */
+const headerItemSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, '请求头名称不能为空')
+      .max(MAX_HEADER_NAME_LENGTH, `请求头名称不能超过 ${MAX_HEADER_NAME_LENGTH} 个字符`)
+      .regex(HEADER_NAME_PATTERN, '请求头名称包含非法字符（不能有空格、冒号等）'),
+    value: z.string().max(MAX_HEADER_VALUE_LENGTH, `请求头值不能超过 ${MAX_HEADER_VALUE_LENGTH} 个字符`),
+    disabled: z.boolean().optional(),
+  })
+  .strict()
+
+const headersField = z.array(headerItemSchema).max(MAX_HEADER_ITEMS).optional()
+
 /** 创建站点的输入。`defaultRuleId` 不在创建时提供——规则必须先有所属站点。 */
 export const siteCreateSchema = z
   .object({
@@ -56,6 +86,7 @@ export const siteCreateSchema = z
     defaultProxyId: idField.nullable().optional(),
     status: z.enum(['active', 'inactive']).optional(),
     description: descriptionField,
+    headers: headersField,
   })
   .strict()
 
@@ -186,6 +217,7 @@ export function createSite(input: SiteCreateInput): SiteDto {
     defaultProxyId: input.defaultProxyId ?? null,
     status: input.status ?? 'active',
     description: textOrNull(input.description),
+    headers: serializeHeaderItems(normalizeHeaderItems(input.headers ?? [])),
   })
 
   return toSiteDto(created)
@@ -241,6 +273,15 @@ export function updateSite(id: number, input: SitePatchInput, replace = false): 
         : current.pluginName
       : textOrNull(input.pluginName)
 
+  // 请求头：PUT 未提供时清空，PATCH 未提供时保留。
+  // 归一化放在写入前，避免同一名称出现两条（注入时到底发哪个会变成玄学）。
+  const headers =
+    input.headers === undefined
+      ? replace
+        ? serializeHeaderItems([])
+        : (current.headers ?? '')
+      : serializeHeaderItems(normalizeHeaderItems(input.headers))
+
   const updated = models.site.update(id, {
     name: input.name ?? current.name,
     domain,
@@ -253,6 +294,7 @@ export function updateSite(id: number, input: SitePatchInput, replace = false): 
           : current.defaultProxyId
         : (input.defaultProxyId ?? null),
     defaultRuleId,
+    headers,
     status: input.status ?? (replace ? 'active' : (current.status ?? 'active')),
     description: replace
       ? textOrNull(input.description)
@@ -262,6 +304,8 @@ export function updateSite(id: number, input: SitePatchInput, replace = false): 
   })
 
   if (!updated) throw new NotFoundError(`站点 ${id} 不存在`)
+  // 采集侧读的是内存缓存，改完必须让它重新读库
+  invalidateSiteHeaders(id)
   return toSiteDto(updated)
 }
 
@@ -321,6 +365,7 @@ export function deleteSite(id: number, options: DeleteSiteOptions = {}): { id: n
     models.site.delete(site.id)
   })
 
+  invalidateSiteHeaders(id)
   return { id, detached: counts.categories + counts.rules }
 }
 
@@ -338,8 +383,23 @@ export async function testSiteConnection(
   const url = site.baseUrl ?? resolveBaseUrl(undefined, site.domain ?? '')
   const startedAt = performance.now()
 
+  // 连接测试也带站点请求头：配了登录态却测出「未登录页」会让人以为配置没生效
+  const snapshot = {
+    id: String(site.id),
+    name: site.name ?? '',
+    domain: site.domain ?? '',
+    baseUrl: site.baseUrl ?? '',
+  }
+  const siteHeaders = resolveSiteHeaders(snapshot, url)
+
   try {
-    const response = await deps.request.get(url, { timeoutMs: 15_000, retries: 0, maxRedirects: 3 })
+    const response = await deps.request.get(url, {
+      timeoutMs: 15_000,
+      retries: 0,
+      maxRedirects: 3,
+      ...(siteHeaders ? { headers: siteHeaders } : {}),
+    })
+    recordSiteCookies(snapshot, url, response.setCookies)
     let title: string | null = null
 
     if (response.isText && /html/i.test(response.contentType)) {

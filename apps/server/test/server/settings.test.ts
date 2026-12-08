@@ -48,7 +48,7 @@ describe('系统设置', () => {
 
     expect(readonly.version).toBe('0.8.0')
     expect(readonly.databaseFile).toContain('memory')
-    expect(readonly.schemaVersion).toBe(9)
+    expect(readonly.schemaVersion).toBe(10)
     expect(typeof readonly.activeTimeZone).toBe('string')
 
     const concurrency = items.find((item: any) => item.key === 'task.concurrency')
