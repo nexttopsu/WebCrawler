@@ -392,6 +392,26 @@ describe('采集引擎：全流程插件', () => {
     expect(page.links[0]?.metadata).toEqual({ status: 200 })
   })
 
+  it('列表插件拿到的是分页后的地址，不是规则里的 list.url', async () => {
+    let received = ''
+    const registry = flowRegistry({
+      list: async (url: string) => {
+        received = url
+        return [{ url: `${origin}/news/1.html`, title: '第 2 页的条目' }]
+      },
+    })
+    // 规则里固定写了 list.url，任务执行器按分页传进来的是第 2 页地址
+    const context = makeContext(
+      makeRule({ list: { plugin: 'demo-flow', url: `${origin}/list` } }),
+    )
+    context.url = `${origin}/list?p=2`
+
+    const page = await pluginEngine(registry).listPage(context)
+
+    expect(received).toBe(`${origin}/list?p=2`)
+    expect(page.links[0]?.url).toBe(`${origin}/news/1.html`)
+  })
+
   it('列表阶段由 getList 返回条目，引擎负责补绝对地址、去重与字段映射', async () => {
     const registry = flowRegistry({
       list: async () => [

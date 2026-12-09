@@ -44,7 +44,7 @@
 │   └── web                     # @webcrawler/web：Vue 3 + Vite 管理后台
 │       ├── src
 │       └── test                # 前端 Vitest 测试
-├── docs
+├── docs                        # 截图、阶段文档；vendor/ 放第三方 API 参考副本
 ├── tsconfig.base.json          # 两包共享的 TS 基础配置
 └── pnpm-workspace.yaml
 ```

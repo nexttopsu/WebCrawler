@@ -489,7 +489,10 @@ export class CrawlEngine {
       throw new ParserError('INVALID_FIELD_RULE', `规则使用了列表插件 "${pluginId}"，但当前运行环境没有加载插件`)
     }
 
-    const url = listRule.url ?? context.category.listUrl ?? context.url
+    // 抓取地址优先用 context.url（任务执行器 / 测试器按分页逐页传入），
+    // 其次是规则里显式配置的 list.url，最后退回栏目列表地址。
+    // 顺序必须与字段配置路径一致：反过来会让 path/query 分页每一页都重抓第 1 页。
+    const url = context.url || listRule.url || context.category.listUrl
     const startedAt = performance.now()
     const raw = await this.flowPluginRunner({ pluginId, slot: 'list', url, context, fetchPage: this.pluginFetchPage(context) })
     if (!Array.isArray(raw)) {
