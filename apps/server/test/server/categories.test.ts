@@ -505,13 +505,36 @@ describe('栏目树排序与站点过滤', () => {
     ])
   })
 
-  it('sortOrder 相同时按 id 稳定排序', async () => {
+  it('sortOrder 相同时按创建时间倒序，新建的栏目在最上面', async () => {
     const site = await createSite(app, { name: '同序站', domain: domain('tie') })
-    const a = await createCategory(app, { siteId: site.id, name: 'A', listUrl: `https://${site.domain}/a`, sortOrder: 5 })
-    const b = await createCategory(app, { siteId: site.id, name: 'B', listUrl: `https://${site.domain}/b`, sortOrder: 5 })
+    const a = await createCategory(app, { siteId: site.id, name: 'A', listUrl: `https://${site.domain}/a` })
+    const b = await createCategory(app, { siteId: site.id, name: 'B', listUrl: `https://${site.domain}/b` })
+    const c = await createCategory(app, { siteId: site.id, name: 'C', listUrl: `https://${site.domain}/c` })
 
     const response = await call(app, `/api/categories/tree?siteId=${site.id}`)
-    expect((response.body.data as Array<{ id: number }>).map((item) => item.id)).toEqual([a.id, b.id])
+    expect((response.body.data as Array<{ id: number }>).map((item) => item.id)).toEqual([
+      c.id,
+      b.id,
+      a.id,
+    ])
+  })
+
+  it('手动 sortOrder 优先于创建时间，新建栏目仍排在未排序的栏目之前', async () => {
+    const site = await createSite(app, { name: '混排站', domain: domain('mix') })
+    const manual = await createCategory(app, {
+      siteId: site.id,
+      name: '手动靠前',
+      listUrl: `https://${site.domain}/m1`,
+      sortOrder: 10,
+    })
+    const fresh = await createCategory(app, { siteId: site.id, name: '新建', listUrl: `https://${site.domain}/new` })
+
+    const response = await call(app, `/api/categories/tree?siteId=${site.id}`)
+    // sortOrder 0 的「新建」排在 sortOrder 10 之前，符合「最新在最上面」的直觉
+    expect((response.body.data as Array<{ id: number }>).map((item) => item.id)).toEqual([
+      fresh.id,
+      manual.id,
+    ])
   })
 
   it('tree?siteId= 只返回该站点，不串站', async () => {

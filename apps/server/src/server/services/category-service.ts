@@ -72,7 +72,12 @@ export type CategoryPatchInput = z.infer<typeof categoryPatchSchema>
 export type CategoryListQuery = z.infer<typeof categoryListQuerySchema>
 export type CategoryTreeQuery = z.infer<typeof categoryTreeQuerySchema>
 
-/** 栏目列表：按站点、启用状态与关键词筛选。 */
+/**
+ * 栏目列表：按站点、启用状态与关键词筛选。
+ *
+ * 排序与栏目树一致：`sortOrder` 升序（0 视为未指定，排在手动排序的栏目之前），
+ * 同 `sortOrder` 时按创建时间倒序，最新的在最上面。
+ */
 export function listCategories(query: CategoryListQuery): PaginatedData<CategoryDto> {
   const conditions: string[] = []
   const params: Array<string | number | null> = []
@@ -96,7 +101,7 @@ export function listCategories(query: CategoryListQuery): PaginatedData<Category
     from: 'category',
     conditions,
     params,
-    orderBy: 'sortOrder ASC, id DESC',
+    orderBy: 'sortOrder ASC, createdAt DESC, id DESC',
     page: query.page,
     pageSize: query.pageSize,
   })
@@ -105,7 +110,22 @@ export function listCategories(query: CategoryListQuery): PaginatedData<Category
 }
 
 /**
- * 栏目树：按上级关系组装成嵌套结构，同级按 `sortOrder`、`id` 排序。
+ * 同级排序：`sortOrder` 升序 → 创建时间倒序 → `id` 倒序。
+ *
+ * `sortOrder` 为 0（未手动排序）的栏目排在最前面，它们之间按创建时间倒序，
+ * 所以新建的栏目总是出现在列表顶部；手动设了 `sortOrder` 的栏目保持人工顺序。
+ * 最后用 `id` 兜底，保证同一毫秒创建的两条也有稳定结果。
+ */
+function compareSiblings(left: CategoryRow, right: CategoryRow): number {
+  return (
+    (left.sortOrder ?? 0) - (right.sortOrder ?? 0) ||
+    String(right.createdAt ?? '').localeCompare(String(left.createdAt ?? '')) ||
+    right.id - left.id
+  )
+}
+
+/**
+ * 栏目树：按上级关系组装成嵌套结构，同级按 `sortOrder`、创建时间倒序排列。
  *
  * 层级是纯组织关系，树里的每个节点都是可采集的真实栏目，不做「父节点聚合子节点」
  * 的展开。父栏目指向不存在的记录（历史脏数据）时按顶级节点展示，避免整棵子树消失。
@@ -116,9 +136,7 @@ export function listCategoryTree(query: CategoryTreeQuery): CategoryTreeNodeDto[
     ? models.category.findMany({ siteId: query.siteId })
     : models.category.findMany({})
 
-  const ordered = [...rows].sort(
-    (left, right) => (left.sortOrder ?? 0) - (right.sortOrder ?? 0) || left.id - right.id,
-  )
+  const ordered = [...rows].sort(compareSiblings)
 
   const nodes = new Map<number, CategoryTreeNodeDto>()
   for (const row of ordered) {
