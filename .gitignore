@@ -26,3 +26,5 @@ artifacts/
 # 静态资源目录：内容不入库（采集下载的缩略图等），仅保留 .gitkeep 占位符
 resources/*
 !resources/.gitkeep
+
+**/als/
